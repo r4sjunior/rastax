@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#1a1020">
+  <title>RASTAX — Parkour nos Telhados</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  } }
+  </script>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="vignette"></div>
+  <div id="speed"></div>
+  <div id="fade"></div>
+
+  <div id="loading">
+    <div class="logo small"><span>RASTA</span><span class="x">X</span></div>
+    <div class="bar"><div id="loadbar"></div></div>
+    <div id="loadtxt">Carregando…</div>
+  </div>
+
+  <div id="title" class="panel-wrap">
+    <div class="title-inner">
+      <div class="stripe"><i></i><i></i><i></i></div>
+      <div class="logo"><span>RASTA</span><span class="x">X</span></div>
+      <div class="tag">PARKOUR NOS TELHADOS · PÔR DO SOL</div>
+      <button id="btnPlay" class="btn big">JOGAR</button>
+      <div id="bestLine" class="best"></div>
+      <div class="controls desk">
+        <div><kbd>W A S D</kbd> mover</div>
+        <div><kbd>MOUSE</kbd> câmera</div>
+        <div><kbd>ESPAÇO</kbd> pular</div>
+        <div><kbd>SHIFT</kbd> correr</div>
+        <div><kbd>R</kbd> checkpoint</div>
+        <div><kbd>M</kbd> som · <kbd>ESC</kbd> pausa</div>
+      </div>
+      <div class="controls mob">
+        <div>Joystick à esquerda · arraste à direita para girar a câmera</div>
+        <div>Empurre o joystick até o fim para correr</div>
+      </div>
+      <div class="pad">Controle (PS/Xbox) também funciona</div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="tl">
+      <div id="timer">00:00.00</div>
+      <div class="cp">CHECKPOINT <b id="cpCount">0</b>/<span id="cpTotal">0</span></div>
+    </div>
+    <div class="tr">
+      <div id="seedBox"><i class="orb"></i><b id="seedCount">0</b><span>/<span id="seedTotal">0</span></span></div>
+      <button id="btnMute" class="ic">🔊</button>
+      <button id="btnPauseT" class="ic">II</button>
+    </div>
+    <div id="toast"></div>
+  </div>
+
+  <div id="touch">
+    <div id="stick"><div id="knob"></div></div>
+    <button id="btnRun">CORRER</button>
+    <button id="btnJump">PULO</button>
+  </div>
+
+  <div id="pause" class="panel-wrap">
+    <div class="panel">
+      <h2>PAUSADO</h2>
+      <button id="btnResume" class="btn">CONTINUAR</button>
+      <button id="btnRestart" class="btn ghost">RECOMEÇAR</button>
+    </div>
+  </div>
+
+  <div id="finish" class="panel-wrap">
+    <div class="panel">
+      <div class="stripe"><i></i><i></i><i></i></div>
+      <h2>CHEGOU!</h2>
+      <div id="fRank" class="rank">S</div>
+      <div class="stats">
+        <div><span>TEMPO</span><b id="fTime">0</b></div>
+        <div><span>SEMENTES</span><b id="fSeeds">0</b></div>
+        <div><span>QUEDAS</span><b id="fFalls">0</b></div>
+      </div>
+      <div id="fBest" class="best"></div>
+      <button id="btnAgain" class="btn big">JOGAR DE NOVO</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

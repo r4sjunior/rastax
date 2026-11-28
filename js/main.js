@@ -1,0 +1,369 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { makeTextures } from './textures.js';
+import { createSky } from './sky.js';
+import { buildLevel, BASE } from './level.js';
+import { Player, PHYS, angDiff } from './player.js';
+import { Input } from './input.js';
+import { GameAudio } from './audio.js';
+import { FX } from './fx.js';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const params = new URLSearchParams(location.search);
+if (isTouch) document.body.classList.add('touch');
+
+// ---------- renderer ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') });
+let PR = Math.min(devicePixelRatio, isTouch ? 1.25 : 1.5);
+renderer.setPixelRatio(PR);
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xdd9077, 80, 380);
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 3200);
+
+const sunDir = new THREE.Vector3(0.8, 0.2, 0.55).normalize();
+const sky = createSky(1500, sunDir);
+scene.add(sky);
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(createSky(50, sunDir));
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  scene.environmentIntensity = 0.55;
+}
+scene.add(new THREE.HemisphereLight(0x9fb0ff, 0x6b4a3a, 0.85));
+const sun = new THREE.DirectionalLight(0xffc596, 3.3);
+sun.castShadow = true;
+const SM = isTouch ? 1024 : 2048;
+sun.shadow.mapSize.set(SM, SM);
+Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 220 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+const rim = new THREE.DirectionalLight(0x8fb0ff, 1.1);
+scene.add(rim, rim.target);
+
+const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 });
+const composer = new EffectComposer(renderer, rt);
+composer.setPixelRatio(PR);
+composer.setSize(innerWidth, innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.5, 0.55, 0.92);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- estado ----------
+const input = new Input(canvas);
+const audio = new GameAudio();
+let level, player, fx;
+let state = 'loading';
+let gameTime = 0, runTime = 0, worldTime = 0;
+let cpIndex = -1, falls = 0, seedsGot = 0;
+let respawnT = 0;
+const cam = { yaw: 0, pitch: 0.26, dist: 5.4, cur: 5.4, target: new THREE.Vector3(), shake: 0, fov: 62 };
+const ray = new THREE.Raycaster();
+let best = null;
+try { best = JSON.parse(localStorage.getItem('rastax.best') || 'null'); } catch { best = null; }
+
+function setLoading(p, txt) {
+  $('loadbar').style.width = `${Math.round(p * 100)}%`;
+  if (txt) $('loadtxt').textContent = txt;
+}
+
+function fmt(t) {
+  const m = Math.floor(t / 60), s = Math.floor(t % 60), c = Math.floor((t * 100) % 100);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+}
+
+let toastTimer = 0;
+function toast(html, dur = 2.6, cls = '') {
+  const el = $('toast');
+  el.innerHTML = html; el.className = 'show ' + cls;
+  toastTimer = dur;
+}
+
+async function boot() {
+  setLoading(0.04, 'Preparando a cidade…');
+  try { await Promise.race([document.fonts.load('64px Bungee'), new Promise((r) => setTimeout(r, 1800))]); } catch { /* fonte opcional */ }
+  const T = makeTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  setLoading(0.12, 'Erguendo os prédios…');
+  level = buildLevel(scene, T, Number(params.get('seed')) || 7);
+  fx = new FX(scene, T);
+  $('cpTotal').textContent = level.checkpoints.length;
+  $('seedTotal').textContent = level.seeds.length;
+  const gltf = await new GLTFLoader().loadAsync('assets/rasta.glb', (e) => {
+    if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…');
+  });
+  player = new Player(gltf, scene);
+  player.emote = 'vibe';
+  resetRun();
+  setLoading(1, 'Pronto!');
+  renderer.compile(scene, camera);
+  $('loading').classList.add('hide');
+  if (best) $('bestLine').textContent = `Seu recorde: ${fmt(best.time)} · rank ${best.rank}`;
+  state = 'title';
+  $('title').classList.add('show');
+  if (params.has('auto')) startGame();
+  window.__rastax = { player, level, cam, get state() { return state; }, teleport, startGame, input };
+}
+
+function resetRun() {
+  cpIndex = -1; falls = 0; seedsGot = 0; runTime = 0;
+  level.resetSeeds(); level.resetCPs(); level.resetHints();
+  player.reset(level.start.pos, level.start.yaw);
+  cam.yaw = level.start.yaw; cam.pitch = 0.26;
+  cam.target.copy(player.pos).add(new THREE.Vector3(0, 1.45, 0));
+  updateHUD();
+}
+
+function teleport(i) {
+  const cp = level.checkpoints[i];
+  if (!cp) return;
+  player.reset(cp.pos, cp.yaw); cam.yaw = cp.yaw;
+  cam.target.copy(player.pos).add(new THREE.Vector3(0, 1.45, 0));
+}
+
+function startGame() {
+  audio.init();
+  $('title').classList.remove('show');
+  $('finish').classList.remove('show');
+  $('hud').classList.add('show');
+  document.body.classList.add('playing');
+  input.enabled = true;
+  if (state === 'finish') resetRun();
+  cam.yaw = player.yaw; cam.pitch = 0.26;
+  player.emote = null;
+  state = 'play';
+  toast('Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
+  if (!isTouch && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } }
+}
+
+function setPause(p) {
+  if (p && state === 'play') { state = 'pause'; $('pause').classList.add('show'); audio.pause(true); if (document.exitPointerLock) document.exitPointerLock(); }
+  else if (!p && state === 'pause') { state = 'play'; $('pause').classList.remove('show'); audio.pause(false); if (!isTouch) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } } }
+}
+document.addEventListener('pointerlockchange', () => {
+  if (!document.pointerLockElement && state === 'play' && !isTouch && !params.has('auto')) setPause(true);
+});
+
+function respawn(countFall) {
+  if (countFall) { falls++; audio.fall(); }
+  $('fade').classList.add('on');
+  respawnT = 0.35;
+  setTimeout(() => {
+    const cp = cpIndex >= 0 ? level.checkpoints[cpIndex] : null;
+    const p = cp ? cp.pos : level.start.pos, y = cp ? cp.yaw : level.start.yaw;
+    player.reset(p, y); cam.yaw = y; cam.pitch = 0.26;
+    cam.target.copy(player.pos).add(new THREE.Vector3(0, 1.45, 0));
+    $('fade').classList.remove('on');
+  }, 260);
+}
+
+function rankFor(t, frac) {
+  if (t < 150 && frac >= 0.85) return 'S';
+  if (t < 200 && frac >= 0.6) return 'A';
+  if (t < 280) return 'B';
+  return 'C';
+}
+
+function finishRun() {
+  state = 'finish';
+  player.emote = 'victory';
+  audio.finish();
+  input.enabled = false;
+  if (document.exitPointerLock) document.exitPointerLock();
+  const frac = seedsGot / level.seeds.length;
+  const rank = rankFor(runTime, frac);
+  $('fTime').textContent = fmt(runTime);
+  $('fSeeds').textContent = `${seedsGot}/${level.seeds.length}`;
+  $('fFalls').textContent = falls;
+  $('fRank').textContent = rank;
+  $('fRank').className = 'rank r' + rank;
+  let rec = false;
+  if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem('rastax.best', JSON.stringify(best)); } catch { /* sem storage */ } }
+  $('fBest').textContent = rec ? 'NOVO RECORDE!' : `Recorde: ${fmt(best.time)}`;
+  $('hud').classList.remove('show');
+  document.body.classList.remove('playing');
+  setTimeout(() => $('finish').classList.add('show'), 900);
+  for (let i = 0; i < 4; i++) setTimeout(() => fx.burst(player.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), new THREE.Color().setHSL(Math.random() * 0.35, 1, 0.6).multiplyScalar(3), 40, 7), i * 250);
+}
+
+function updateHUD() {
+  $('timer').textContent = fmt(runTime);
+  $('seedCount').textContent = seedsGot;
+  $('cpCount').textContent = Math.max(0, cpIndex + 1);
+}
+
+// ---------- câmera ----------
+const tmpV = new THREE.Vector3(), off = new THREE.Vector3();
+function updateCamera(dt) {
+  const lk = input.consumeLook();
+  if (state === 'play') { cam.yaw -= lk.x; cam.pitch = clamp(cam.pitch + lk.y, -0.5, 1.05); }
+  const hs = player.hs;
+  const now = performance.now();
+  if (state === 'play' && now - input.lastLookTime > 1300 && hs > 1.5 && player.state !== 'climb') {
+    const d = angDiff(cam.yaw, player.yaw);
+    if (Math.abs(d) < 1.9) cam.yaw += d * (1 - Math.exp(-dt * 1.3 * Math.min(hs / 6, 1.4)));
+  }
+  if (state === 'title' || state === 'finish') { cam.yaw += dt * 0.18; }
+
+  const tp = player.root.position;
+  cam.target.x = damp(cam.target.x, tp.x, 16, dt);
+  cam.target.z = damp(cam.target.z, tp.z, 16, dt);
+  cam.target.y = damp(cam.target.y, tp.y + 1.45, player.state === 'climb' ? 6 : 9, dt);
+
+  const pitch = state === 'title' ? 0.12 : state === 'finish' ? 0.5 : cam.pitch;
+  const cp = Math.cos(pitch);
+  const sign = state === 'title' || state === 'finish' ? -1 : 1; // no título a câmera olha o rosto
+  off.set(-Math.sin(cam.yaw) * cp * sign, Math.sin(pitch), -Math.cos(cam.yaw) * cp * sign);
+  let dist = (state === 'title' ? 4.2 : state === 'finish' ? 6.8 : cam.dist) + clamp(hs - PHYS.RUN, 0, 4) * 0.25;
+  ray.set(cam.target, off); ray.far = dist + 0.4;
+  const hit = ray.intersectObjects(level.solids, false)[0];
+  if (hit) dist = Math.max(0.7, hit.distance - 0.35);
+  cam.cur = dist < cam.cur ? dist : damp(cam.cur, dist, 4, dt);
+  camera.position.copy(cam.target).addScaledVector(off, cam.cur);
+  if (cam.shake > 0) {
+    cam.shake = Math.max(0, cam.shake - dt * 2.5);
+    const s = cam.shake * cam.shake * 0.35;
+    camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s; camera.position.z += (Math.random() - 0.5) * s;
+  }
+  tmpV.copy(cam.target);
+  if (state === 'title') tmpV.y -= 0.3;
+  camera.lookAt(tmpV);
+  const fov = 62 + clamp((hs - PHYS.RUN) / 3, 0, 1) * 9 + (player.airTime > 0.3 ? 2 : 0);
+  cam.fov = damp(cam.fov, fov, 4, dt);
+  if (Math.abs(camera.fov - cam.fov) > 0.01) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
+  sky.position.copy(camera.position);
+
+  // sol acompanha o jogador para as sombras ficarem nítidas perto dele
+  sun.target.position.copy(tp);
+  sun.position.copy(tp).addScaledVector(sunDir, 90);
+  rim.target.position.copy(tp);
+  rim.position.copy(tp).add(new THREE.Vector3(-sunDir.x * 40, 25, -sunDir.z * 40));
+}
+
+// ---------- jogo ----------
+const pc = new THREE.Vector3();
+const SEED_COLS = [new THREE.Color(0.3, 2.8, 0.9), new THREE.Color(3, 2.2, 0.3), new THREE.Color(3, 0.4, 0.3)];
+function handleEvents() {
+  for (const e of player.ev) {
+    if (e.type === 'jump') { audio.jump(); fx.puff(player.pos, 3, 0.6, 1.2); }
+    else if (e.type === 'vault') audio.vault();
+    else if (e.type === 'land') {
+      const p = clamp((-e.v - 6) / 18, 0, 1);
+      if (e.air > 0.25) { audio.land(p); fx.puff(player.pos, 4 + Math.round(p * 8), 0.7 + p, 1.5 + p * 2); cam.shake = Math.max(cam.shake, p * 0.9); }
+    } else if (e.type === 'step') { audio.footstep(); if (player.hs > PHYS.RUN + 1) fx.puff(player.pos, 1, 0.4, 0.6); }
+    else if (e.type === 'climb') audio.climb();
+    else if (e.type === 'bounce') { audio.bounce(); level.bouncePad(e.box); fx.burst(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), new THREE.Color(0.3, 2.8, 0.9), 30, 5); cam.shake = 0.5; }
+  }
+  player.ev.length = 0;
+}
+
+function play(dt) {
+  const inp = input.poll();
+  if (inp.pause) { setPause(true); return; }
+  if (inp.mute) toggleMute();
+  if (inp.respawn) respawn(false);
+  if (respawnT > 0) { respawnT -= dt; inp.x = inp.y = 0; inp.jumpPressed = false; }
+
+  gameTime += dt; runTime += dt;
+  level.update(dt, gameTime);
+  player.update(dt, inp, cam.yaw, level.boxes);
+  handleEvents();
+
+  pc.copy(player.pos); pc.y += 0.95;
+  for (let i = 0; i < level.seeds.length; i++) {
+    const s = level.seeds[i];
+    if (s.taken) continue;
+    if (s.pos.distanceToSquared(pc) < 1.25) {
+      level.takeSeed(i); seedsGot++; audio.collect();
+      fx.burst(s.pos, SEED_COLS[s.c], 18, 3.5);
+      const el = $('seedBox'); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+    }
+  }
+  for (const cp of level.checkpoints) {
+    if (cp.idx <= cpIndex) continue;
+    const dx = cp.pos.x - player.pos.x, dz = cp.pos.z - player.pos.z;
+    if (dx * dx + dz * dz < 2.7 * 2.7 && Math.abs(cp.pos.y - player.pos.y) < 2.5) {
+      cpIndex = cp.idx; level.activateCP(cp); audio.checkpoint();
+      toast(`CHECKPOINT <b>${cp.idx + 1}/${level.checkpoints.length}</b>`, 2, 'cp');
+      fx.burst(cp.pos.clone().add(new THREE.Vector3(0, 1, 0)), new THREE.Color(0.3, 2.6, 0.8), 40, 5);
+    }
+  }
+  for (const h of level.hints) {
+    if (h.done) continue;
+    if (h.pos.distanceTo(player.pos) < h.r) { h.done = true; toast(h.text, 3.2, 'hint'); }
+  }
+  const f = level.finish;
+  if (f && Math.hypot(f.pos.x - player.pos.x, f.pos.z - player.pos.z) < f.r && Math.abs(f.pos.y - player.pos.y) < 3) finishRun();
+  if (respawnT <= 0 && (player.pos.y < player.lastGroundY - 22 || player.pos.y < BASE + 6)) respawn(true);
+
+  audio.intensity(clamp(player.hs / PHYS.SPRINT, 0, 1));
+  $('speed').style.opacity = clamp((player.hs - PHYS.RUN - 0.5) / 2.5, 0, 1) * 0.85;
+  updateHUD();
+}
+
+function toggleMute() {
+  audio.setMuted(!audio.muted);
+  $('btnMute').textContent = audio.muted ? '🔇' : '🔊';
+}
+
+let last = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min((now - last) / 1000, 1 / 20);
+  last = now;
+  if (state === 'loading') return;
+  worldTime += dt;
+  sky.material.uniforms.time.value = worldTime;
+  if (state === 'play') play(dt);
+  else {
+    const inp = input.poll();
+    if (state === 'pause' && inp.pause) setPause(false);
+    level.update(dt, gameTime);
+    if (state === 'title' || state === 'finish') player.update(dt, { x: 0, y: 0, jump: false, jumpPressed: false, sprint: false }, cam.yaw, level.boxes);
+    player.ev.length = 0;
+  }
+  if (state !== 'pause') {
+    player.animate(dt);
+    fx.update(dt, camera.position);
+  }
+  updateCamera(dt);
+  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
+  composer.render();
+});
+
+// ---------- UI ----------
+$('btnPlay').addEventListener('click', () => { audio.click(); startGame(); });
+$('btnResume').addEventListener('click', () => setPause(false));
+$('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
+$('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
+$('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(); toggleMute(); });
+$('btnPauseT').addEventListener('click', () => setPause(true));
+addEventListener('keydown', (e) => {
+  if (state === 'title' && (e.code === 'Enter' || e.code === 'Space')) startGame();
+  else if (state === 'finish' && e.code === 'Enter' && $('finish').classList.contains('show')) startGame();
+});
+
+boot().catch((err) => {
+  console.error(err);
+  setLoading(1, 'Erro ao carregar: ' + err.message);
+});

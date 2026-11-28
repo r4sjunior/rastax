@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ME003 — Visualizador</title>
+<style>
+  :root { --bg: #1b1220; --panel: #261a2e; --line: #3a2b44; --txt: #f6ead8; --gold: #ffc61a; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--txt); font: 14px system-ui, sans-serif; overflow: hidden; }
+  #wrap { display: flex; height: 100%; }
+  #list { width: 240px; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); }
+  #list h1 { font-size: 15px; margin: 14px; letter-spacing: .06em; }
+  #list input { width: calc(100% - 28px); margin: 0 14px 10px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: #1b1220; color: var(--txt); }
+  #list button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--txt); padding: 7px 14px; cursor: pointer; font: inherit; }
+  #list button:hover { background: #33243d; }
+  #list button.on { background: var(--gold); color: #1b1220; font-weight: 700; }
+  #view { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #info { position: absolute; left: 14px; bottom: 12px; opacity: .8; }
+  @media (max-width: 640px) { #wrap { flex-direction: column-reverse; } #list { width: 100%; height: 38%; border-right: 0; } }
+</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+</head>
+<body>
+<div id="wrap">
+  <div id="list"><h1>ME003 · CLIPES</h1><input id="q" placeholder="filtrar…"><div id="btns"></div></div>
+  <div id="view"><canvas id="c"></canvas><div id="info"></div></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const P = new URLSearchParams(location.search);
+const file = P.get('file') || 'ME003.glb';
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: P.has('shot') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#2a1d33');
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.6;
+const cam = new THREE.PerspectiveCamera(40, 1, 0.05, 100);
+cam.position.set(P.has('side') ? 3.2 : 0.4, 1.3, P.has('side') ? 0.2 : 3.6);
+const ctl = new OrbitControls(cam, canvas); ctl.target.set(0, 0.9, 0); ctl.update();
+const sun = new THREE.DirectionalLight(0xffe2c0, 2.6); sun.position.set(2, 4, 3); sun.castShadow = true; scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(3, 48), new THREE.MeshStandardMaterial({ color: '#3d2c47', roughness: .9 }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+scene.add(new THREE.GridHelper(6, 12, 0x6a5476, 0x4a3a55));
+
+const gltf = await new GLTFLoader().loadAsync(file);
+const model = gltf.scene;
+const box = new THREE.Box3().setFromObject(model);
+model.scale.setScalar(1.8 / (box.max.y - box.min.y));
+model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+scene.add(model);
+const mixer = new THREE.AnimationMixer(model);
+let cur = null;
+const btns = document.getElementById('btns');
+const info = document.getElementById('info');
+function play(name) {
+  const clip = gltf.animations.find((a) => a.name === name);
+  if (!clip) return;
+  const a = mixer.clipAction(clip);
+  if (cur && cur !== a) { a.reset().play(); cur.crossFadeTo(a, 0.2, false); } else a.reset().play();
+  cur = a;
+  document.querySelectorAll('#btns button').forEach((b) => b.classList.toggle('on', b.dataset.n === name));
+  info.textContent = `${name} · ${clip.duration.toFixed(2)} s · ${gltf.animations.length} clipes`;
+}
+for (const a of gltf.animations) {
+  const b = document.createElement('button'); b.textContent = a.name; b.dataset.n = a.name;
+  b.onclick = () => play(a.name); btns.appendChild(b);
+}
+document.getElementById('q').oninput = (e) => {
+  const q = e.target.value.toLowerCase();
+  document.querySelectorAll('#btns button').forEach((b) => (b.style.display = b.dataset.n.toLowerCase().includes(q) ? '' : 'none'));
+};
+play(P.get('clip') || 'idle');
+if (P.has('t')) { cur.paused = true; cur.time = Number(P.get('t')); }
+window.__viewer = { mixer, get cur() { return cur; }, play, gltf };
+
+function resize() { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { mixer.update(clock.getDelta()); renderer.render(scene, cam); });
+</script>
+</body>
+</html>
