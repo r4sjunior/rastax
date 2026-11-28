@@ -18,8 +18,25 @@ const BULB_COLORS = [
   new THREE.Color(3.2, 0.35, 0.25), new THREE.Color(3.2, 2.3, 0.3), new THREE.Color(0.3, 2.6, 0.8),
 ];
 
+// roteiro original (fase 1) — mantido igual para não mudar o ranking antigo
+export const DEFAULT_SEQ = [
+  'roof', 'roof', 'climb', 'roof', 'pillars', 'CP',
+  'roof', 'turn', 'beam', 'roof', 'climb', 'drop', 'CP',
+  'mover', 'roof', 'bounce', 'roof', 'CP',
+  'turn', 'pillars', 'climb', 'roof', 'gapLong', 'CP',
+  'mover', 'turn', 'climb', 'roof', 'climb', 'CP',
+  'beam', 'pillars', 'roof', 'bounce', 'drop', 'CP',
+  'roof', 'turn', 'roof', 'gapLong', 'roof', 'finish',
+];
+
 // Gera a fase inteira: devolve colisores, decoração e lógica dos elementos dinâmicos.
-export function buildLevel(scene, T, seedNum = 7) {
+// def: número (seed, roteiro original) ou { seed, seq, diff (0–1), theme }.
+export function buildLevel(scene, T, def = 7) {
+  if (typeof def === 'number') def = { seed: def };
+  const seedNum = def.seed ?? 7;
+  const SEQ = def.seq || DEFAULT_SEQ;
+  const D = Math.max(0, Math.min(1, def.diff || 0)); // dificuldade
+  const TH = def.theme || {};
   const rnd = mulberry32(seedNum);
   const R = (a, b) => a + (b - a) * rnd();
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
@@ -48,7 +65,7 @@ export function buildLevel(scene, T, seedNum = 7) {
   const M = {};
   TINTS.forEach((c, i) => {
     M['facade' + i] = new THREE.MeshStandardMaterial({
-      color: c, map: T.facade.map, emissiveMap: T.facade.emissive, emissive: 0xffb070, emissiveIntensity: 1.5, roughness: 0.86, metalness: 0,
+      color: c, map: T.facade.map, emissiveMap: T.facade.emissive, emissive: TH.window ?? 0xffb070, emissiveIntensity: TH.windowInt ?? 1.5, roughness: 0.86, metalness: 0,
     });
   });
   M.roof = new THREE.MeshStandardMaterial({ color: '#c2b6a6', map: T.roof, roughness: 0.95 });
@@ -213,9 +230,9 @@ export function buildLevel(scene, T, seedNum = 7) {
 
   // ---------- trechos ----------
   function roof(o = {}) {
-    const gap = o.gap ?? R(2.2, 3.5);
+    const gap = o.gap ?? R(2.2 + 0.5 * D, 3.5 + 0.8 * D);
     const dy = o.dy ?? R(-2.2, 0.9);
-    const L = o.L ?? R(8, 13), W = o.W ?? R(7, 10.5);
+    const L = o.L ?? R(8 - 1.5 * D, 13 - 3 * D), W = o.W ?? R(7 - 2 * D, 10.5 - 3 * D);
     const lat = o.lat ?? R(-1.1, 1.1);
     const prevTop = top;
     top = Math.max(4, Math.min(42, top + dy));
@@ -256,18 +273,73 @@ export function buildLevel(scene, T, seedNum = 7) {
   function climbChunk() {
     hint('climb', 'Corra contra a parede para <b>ESCALAR</b>', s - 3);
     const gap = rnd() < 0.65 ? 0 : R(0.9, 1.3);
-    const info = roof({ gap, dy: R(1.7, 2.5), L: R(9, 12), W: R(7, 10) });
+    const info = roof({ gap, dy: Math.min(2.6, R(1.7, 2.5) + 0.15 * D), L: R(9 - 2 * D, 12 - 2 * D), W: R(7 - 1.5 * D, 10 - 2 * D) });
     mural(info, info.s0, info.lat, -1, 'mural1');
+  }
+
+  // torre: duas escaladas seguidas em telhados curtos
+  function tower() {
+    hint('tower', 'Torre! Escale de novo logo após subir', s - 3);
+    roof({ gap: 0, dy: R(2.0, 2.5), L: R(4.5, 5.5), W: R(6, 8), props: false });
+    roof({ gap: 0, dy: R(2.0, 2.5), L: R(9, 11), W: R(7, 9) });
+  }
+
+  // escadaria de blocos pequenos subindo
+  function stairs() {
+    hint('stairs', 'Suba os blocos pulando', s - 2);
+    const n = 4 + Math.round(2 * D);
+    const sz = 2.4 - 0.5 * D;
+    for (let i = 0; i < n; i++) {
+      const gap = R(1.5, 2.1) + 0.5 * D;
+      top = Math.min(42, top + R(0.6, 1.0));
+      const s0 = s + gap;
+      const c = P(s0 + sz / 2, Math.sin(i * 1.3) * 0.5);
+      building(c.x, c.z, sz, sz, top);
+      seed(c.x, top + 1.2, c.z);
+      pathPts.push(c);
+      s = s0 + sz;
+    }
+    roof({ gap: R(2.0, 2.6), dy: R(-0.3, 0.3) });
+  }
+
+  // pilares em zigue-zague (pulos na diagonal)
+  function zig() {
+    hint('zig', 'Zigue-zague — mire na diagonal', s - 2);
+    const n = 4 + Math.round(2 * D);
+    const sz = 2.1 - 0.4 * D;
+    for (let i = 0; i < n; i++) {
+      const gap = R(1.4, 1.9) + 0.4 * D;
+      top = Math.max(4, top + R(-0.5, 0.5));
+      const s0 = s + gap;
+      const lat = (i % 2 ? 1 : -1) * (1.3 + 0.5 * D);
+      const c = P(s0 + sz / 2, lat);
+      building(c.x, c.z, sz, sz, top);
+      seed(c.x, top + 1.25, c.z);
+      pathPts.push(c);
+      s = s0 + sz;
+    }
+    roof({ gap: R(2.2, 2.7), dy: R(-0.4, 0.4) });
+  }
+
+  // salto longo até uma borda mais alta: precisa agarrar e subir
+  function leap() {
+    hint('leap', '<b>SHIFT</b> + pulo e agarre a borda', s - 4);
+    roof({ gap: R(4.6, 5.0) + 0.3 * D, dy: R(0.8, 1.1), L: R(10, 12) });
+  }
+
+  function doubleMover() {
+    mover(true);
+    mover();
   }
 
   function pillars() {
     hint('pillars', 'Pulos curtos e precisos — <b>ESPAÇO</b> para pular', s - 2);
-    const n = 3 + Math.floor(rnd() * 3);
+    const n = 3 + Math.floor(rnd() * 3) + Math.round(2 * D);
     for (let i = 0; i < n; i++) {
-      const gap = R(1.9, 2.5);
-      top = Math.max(4, top + R(-0.6, 0.6));
-      const sz = 1.9, s0 = s + gap;
-      const lat = (i % 2 ? 1 : -1) * R(0.2, 0.65);
+      const gap = R(1.9 + 0.4 * D, 2.5 + 0.6 * D);
+      top = Math.max(4, top + R(-0.6 - 0.4 * D, 0.6 + 0.4 * D));
+      const sz = 1.9 - 0.5 * D, s0 = s + gap;
+      const lat = (i % 2 ? 1 : -1) * (R(0.2, 0.65) + 0.5 * D);
       const c = P(s0 + sz / 2, lat);
       building(c.x, c.z, sz, sz, top);
       seed(c.x, top + 1.25, c.z);
@@ -279,19 +351,19 @@ export function buildLevel(scene, T, seedNum = 7) {
 
   function beam() {
     hint('beam', 'Equilíbrio na viga', s - 2);
-    const gap = R(9, 12);
+    const gap = R(9, 12) + 3 * D;
     const mid = P(s + gap / 2, 0);
-    const [w, d] = dims(gap + 0.6, 0.55);
+    const [w, d] = dims(gap + 0.6, 0.55 - 0.18 * D);
     add('wood', plainBox(w, 0.3, d, mid.x, top - 0.15, mid.z));
     collider(mid.x - w / 2, top - 0.3, mid.z - d / 2, mid.x + w / 2, top, mid.z + d / 2);
     for (let i = 1; i <= 3; i++) { const p = P(s + gap * i / 4, 0); seed(p.x, top + 1.0, p.z); }
     roof({ gap, dy: 0, gapSeed: false });
   }
 
-  function mover() {
+  function mover(chain = false) {
     hint('mover', 'Plataforma móvel — <b>calcule o tempo</b>', s - 2);
-    const gap = R(10, 12.5);
-    const size = 3;
+    const gap = R(10, 12.5) + 2 * D;
+    const size = 3 - 0.8 * D;
     const [dx, dz] = dir();
     const base = P(0, 0);
     const a0 = s + 1.5 + size / 2, a1 = s + gap - 1.5 - size / 2;
@@ -304,13 +376,15 @@ export function buildLevel(scene, T, seedNum = 7) {
     group.add(mesh);
     const y = top;
     const box = collider(0, y - 0.4, 0, 0, y, 0);
-    const mv = { mesh, box, a0, a1, y, w, d, base, dx, dz, period: R(4.2, 5.2), phase: rnd() * 6.28, delta: new THREE.Vector3(), pos: new THREE.Vector3() };
+    const mv = { mesh, box, a0, a1, y, w, d, base, dx, dz, period: R(4.2, 5.2) * (1 - 0.25 * D), phase: rnd() * 6.28, delta: new THREE.Vector3(), pos: new THREE.Vector3() };
     box.mover = mv;
     movers.push(mv);
     placeMover(mv, 0, true);
     const m = P(s + gap / 2, 0);
     seed(m.x, top + 1.4, m.z);
-    roof({ gap, dy: R(0, 0.6), gapSeed: false });
+    // em sequência: só um pilar pequeno entre as duas plataformas
+    if (chain) roof({ gap, dy: 0, L: 2.6, W: 2.6, lat: 0, props: false, seedsOn: false, gapSeed: false });
+    else roof({ gap, dy: R(0, 0.6), gapSeed: false });
   }
   function placeMover(mv, t, init) {
     const u = 0.5 - 0.5 * Math.cos((t / mv.period) * Math.PI * 2 + mv.phase);
@@ -347,7 +421,7 @@ export function buildLevel(scene, T, seedNum = 7) {
 
   function gapLong() {
     hint('sprint', 'Segure <b>SHIFT</b> para o pulo longo', s - 4);
-    roof({ gap: R(4.6, 5.1), dy: R(-1.4, -0.6), L: 12 });
+    roof({ gap: R(4.6, 5.1) + 0.5 * D, dy: R(-1.4, -0.6) - 0.5 * D, L: 12 - 2 * D });
   }
 
   function turn() {
@@ -429,15 +503,6 @@ export function buildLevel(scene, T, seedNum = 7) {
   { const p = P(8, 0); seed(p.x, start.top + 1.1, p.z); const q = P(12, 0); seed(q.x, start.top + 1.1, q.z); }
   mural(start, 0, 0, -1, 'mural0');
 
-  const SEQ = [
-    'roof', 'roof', 'climb', 'roof', 'pillars', 'CP',
-    'roof', 'turn', 'beam', 'roof', 'climb', 'drop', 'CP',
-    'mover', 'roof', 'bounce', 'roof', 'CP',
-    'turn', 'pillars', 'climb', 'roof', 'gapLong', 'CP',
-    'mover', 'turn', 'climb', 'roof', 'climb', 'CP',
-    'beam', 'pillars', 'roof', 'bounce', 'drop', 'CP',
-    'roof', 'turn', 'roof', 'gapLong', 'roof', 'finish',
-  ];
   const marks = [];
   for (const c of SEQ) {
     { const p = P(s, 0); marks.push({ type: c, pos: new THREE.Vector3(p.x, top, p.z), yaw: yawDir() }); }
@@ -452,7 +517,15 @@ export function buildLevel(scene, T, seedNum = 7) {
     else if (c === 'turn') turn();
     else if (c === 'CP') checkpoint();
     else if (c === 'finish') finishChunk();
+    else if (c === 'tower') tower();
+    else if (c === 'stairs') stairs();
+    else if (c === 'zig') zig();
+    else if (c === 'leap') leap();
+    else if (c === 'mover2') doubleMover();
   }
+  // comprimento aproximado do percurso (para o tempo-alvo dos ranks)
+  let length = 0;
+  for (let i = 1; i < pathPts.length; i++) length += Math.hypot(pathPts[i].x - pathPts[i - 1].x, pathPts[i].z - pathPts[i - 1].z);
 
   // ---------- junta tudo por material ----------
   const solids = [];
@@ -528,7 +601,7 @@ export function buildLevel(scene, T, seedNum = 7) {
     }
     const map = T.facade.map.clone(); map.repeat.set(1.5, 4); map.needsUpdate = true;
     const em = T.facade.emissive.clone(); em.repeat.set(1.5, 4); em.needsUpdate = true;
-    const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: 0xffb070, emissiveIntensity: 1.6, roughness: 0.9 });
+    const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: TH.window ?? 0xffb070, emissiveIntensity: (TH.windowInt ?? 1.5) * 1.07, roughness: 0.9 });
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), mat, cand.length);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     cand.forEach((c, i) => {
@@ -557,7 +630,7 @@ export function buildLevel(scene, T, seedNum = 7) {
   {
     const segs = 220, rad = 900;
     const pos = [], cols = [], idx = [];
-    const cTop = new THREE.Color('#5d3a58'), cBot = new THREE.Color('#2b1c30');
+    const cTop = new THREE.Color(TH.mountTop || '#5d3a58'), cBot = new THREE.Color(TH.mountBot || '#2b1c30');
     for (let i = 0; i <= segs; i++) {
       const a = (i / segs) * Math.PI * 2;
       const n = Math.sin(a * 3.0) * 0.5 + Math.sin(a * 7.3 + 1.3) * 0.3 + Math.sin(a * 17.1 + 4.0) * 0.15 + Math.sin(a * 41.0) * 0.05;
@@ -638,8 +711,23 @@ export function buildLevel(scene, T, seedNum = 7) {
   // posição de cada mover anterior inicializada
   movers.forEach((mv) => placeMover(mv, 0, true));
 
+  function dispose() {
+    scene.remove(group);
+    const mats = new Set(), texs = new Set();
+    group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
+    });
+    for (const m of mats) {
+      // texturas clonadas aqui (cidade de fundo, rua) são da fase; as de T são compartilhadas
+      for (const k of ['map', 'emissiveMap']) if (m[k] && !Object.values(T).includes(m[k]) && m[k] !== T.facade.map && m[k] !== T.facade.emissive && m[k] !== T.street.map && m[k] !== T.street.emissive && !T.murals.includes(m[k])) texs.add(m[k]);
+      m.dispose();
+    }
+    for (const t of texs) t.dispose();
+  }
+
   return {
-    boxes, solids, marks, seeds, checkpoints, hints, finish, start: startInfo, center,
+    boxes, solids, marks, seeds, checkpoints, hints, finish, start: startInfo, center, length, dispose, group,
     update, takeSeed, resetSeeds, activateCP, resetCPs, bouncePad, pathPts,
     resetHints() { hints.forEach((h) => (h.done = false)); },
   };

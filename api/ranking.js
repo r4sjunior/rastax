@@ -1,14 +1,22 @@
 // Ranking global (top 10) — Vercel Function.
-// GET  /api/ranking           → { top: [...], config: { publishableKey } }
-// POST /api/ranking           → envia um tempo (requer sessão Clerk no header Authorization: Bearer <token>)
+// GET  /api/ranking[?fase=N]  → { top: [...], config: { publishableKey } }
+// POST /api/ranking[?fase=N]  → envia um tempo (requer sessão Clerk no header Authorization: Bearer <token>)
+// A fase 1 usa as chaves antigas (o ranking de antes continua valendo); as outras têm sufixo :fN.
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { Redis } from '@upstash/redis';
 
-const BOARD = 'rastax:rank:v1';            // ZSET: membro = userId, score = tempo (menor é melhor)
-const USER = (id) => `rastax:user:${id}`;  // HASH com nome, avatar e detalhes da melhor corrida
+const FASES = 20;
+const sfx = (f) => (f > 1 ? `:f${f}` : '');
+const BOARD = (f) => `rastax:rank:v1${sfx(f)}`;            // ZSET: membro = userId, score = tempo (menor é melhor)
+const USER = (id, f) => `rastax:user:${id}${sfx(f)}`;      // HASH com nome, avatar e detalhes da melhor corrida
+function faseOf(request, body) {
+  const q = Number(new URL(request.url).searchParams.get('fase'));
+  const n = Math.round(Number(body?.fase) || q || 1);
+  return Math.min(FASES, Math.max(1, n));
+}
 const LIMIT = (id) => `rastax:rl:${id}`;   // trava anti-spam
 const TOP_N = 10;
-const MIN_TIME = 30;                       // segundos — abaixo disso não é uma corrida plausível
+const MIN_TIME = 20;                       // segundos — abaixo disso não é uma corrida plausível
 const MAX_TIME = 60 * 60;
 
 const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '';
@@ -27,14 +35,14 @@ function db() {
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...extra } });
 
-async function readTop() {
+async function readTop(f) {
   const r = db();
-  const rows = await r.zrange(BOARD, 0, TOP_N - 1, { withScores: true }); // [id, score, id, score, ...]
+  const rows = await r.zrange(BOARD(f), 0, TOP_N - 1, { withScores: true }); // [id, score, id, score, ...]
   const ids = [];
   for (let i = 0; i < rows.length; i += 2) ids.push({ id: String(rows[i]), time: Number(rows[i + 1]) });
   if (!ids.length) return [];
   const p = r.pipeline();
-  ids.forEach(({ id }) => p.hgetall(USER(id)));
+  ids.forEach(({ id }) => p.hgetall(USER(id, f)));
   const infos = await p.exec();
   return ids.map(({ id, time }, i) => {
     const u = infos[i] || {};
@@ -42,9 +50,9 @@ async function readTop() {
   });
 }
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const top = await readTop();
+    const top = await readTop(faseOf(request));
     return json({ top, config: { publishableKey } }, 200, { 'cache-control': 'public, s-maxage=10, stale-while-revalidate=30' });
   } catch (e) {
     return json({ top: [], config: { publishableKey }, error: String(e.message || e) }, 200, { 'cache-control': 'no-store' });
@@ -75,6 +83,7 @@ export async function POST(request) {
   const seeds = Math.max(0, Math.min(999, Math.floor(Number(body?.seeds) || 0)));
   const rank = ['S', 'A', 'B', 'C'].includes(body?.rank) ? body.rank : '';
   if (!Number.isFinite(time) || time < MIN_TIME || time > MAX_TIME) return json({ error: 'Tempo fora do permitido.' }, 422);
+  const f = faseOf(request, body);
 
   try {
     const r = db();
@@ -87,18 +96,18 @@ export async function POST(request) {
     const u = await clerk.users.getUser(userId);
     const name = (u.username || [u.firstName, u.lastName].filter(Boolean).join(' ') || 'Rasta').slice(0, 24);
 
-    const prev = await r.zscore(BOARD, userId);
+    const prev = await r.zscore(BOARD(f), userId);
     const improved = prev == null || time < Number(prev);
     const p = r.pipeline();
-    p.hset(USER(userId), improved
+    p.hset(USER(userId, f), improved
       ? { name, avatar: u.imageUrl || '', seeds, rank, at: Date.now() }
       : { name, avatar: u.imageUrl || '' });
-    if (improved) p.zadd(BOARD, { score: time, member: userId });
+    if (improved) p.zadd(BOARD(f), { score: time, member: userId });
     await p.exec();
 
     const best = improved ? time : Number(prev);
-    const position = (await r.zrank(BOARD, userId)) + 1;
-    return json({ improved, best, position, top: await readTop() });
+    const position = (await r.zrank(BOARD(f), userId)) + 1;
+    return json({ improved, best, position, fase: f, top: await readTop(f) });
   } catch (e) {
     return json({ error: 'Falha ao salvar: ' + String(e.message || e) }, 500);
   }

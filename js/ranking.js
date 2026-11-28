@@ -1,6 +1,8 @@
 // Ranking global top 10 + login via Clerk (sem build: o clerk-js é carregado do Frontend API da instância).
 const API = '/api/ranking';
 const PENDING = 'rastax.pendingRun';
+let fase = 1;               // cada fase tem o seu TOP 10
+const url = (n = fase) => (n > 1 ? `${API}?fase=${n}` : API);
 
 let clerk = null;
 let ready = null;
@@ -26,8 +28,14 @@ function loadScript(src, pk) {
 
 function emit() { listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }
 
+export function setFase(n) {
+  if (n === fase) return;
+  fase = n; lastTop = [];
+  emit();
+}
+
 async function fetchTop() {
-  const r = await fetch(API, { headers: { accept: 'application/json' } });
+  const r = await fetch(url(), { headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
@@ -99,10 +107,10 @@ export async function submitRun(run) {
   }
   try {
     const token = await clerk.session.getToken();
-    const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(run) });
+    const r = await fetch(url(run.fase || 1), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(run) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return { status: 'error', error: d.error || 'HTTP ' + r.status };
-    lastTop = d.top || lastTop;
+    if ((run.fase || 1) === fase) lastTop = d.top || lastTop;
     emit();
     return { status: 'saved', ...d };
   } catch (e) {

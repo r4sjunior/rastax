@@ -1,6 +1,19 @@
-// Trilha reggae "one drop" gerada em tempo real + efeitos — sem arquivos de áudio.
+// Trilhas geradas em tempo real + efeitos — sem arquivos de áudio.
+// menu: reggae "one drop" (76 BPM) · corrida: tema drum & bass com sotaque reggae (174 BPM)
 const BPM = 76;
 const SIXT = 60 / BPM / 4;
+const RACE_SIXT = 60 / 174 / 4;
+// Am - F - C - G (uma por compasso)
+const RACE_BARS = [
+  { root: 45, chord: [57, 60, 64] },
+  { root: 41, chord: [53, 57, 60] },
+  { root: 48, chord: [55, 60, 64] },
+  { root: 43, chord: [55, 59, 62] },
+];
+// baixo reese: [passo, semitom acima da tônica, duração em passos]
+const REESE = [[0, 0, 6], [6, 0, 2], [8, 0, 3], [11, 12, 2], [14, 7, 2]];
+// melodia do lead (passo → grau da pentatônica de Lá menor), 2 compassos
+const LEAD = [[0, 4], [3, 3], [6, 4], [8, 6], [11, 5], [14, 4], [16, 3], [19, 2], [22, 3], [24, 4], [27, 1], [30, 0]];
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
 // Am - G - F - G
@@ -14,7 +27,7 @@ const BASS = [[2, 0, 0.36], [4, 0, 0.16], [6, 7, 0.32], [8, 12, 0.18], [10, 10, 
 const PENTA = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24];
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; }
+  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; }
 
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -43,21 +56,155 @@ export class GameAudio {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 
     this.step = 0; this.next = c.currentTime + 0.15;
+    if (this.mode === 'race') this.delay.delayTime.value = RACE_SIXT * 3;
     this.timer = setInterval(() => this.schedule(), 25);
+  }
+
+  // troca a trilha: 'menu' (reggae) ou 'race' (tema da corrida)
+  setMusic(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.music.gain.cancelScheduledValues(t);
+    this.music.gain.setValueAtTime(0.0001, t);
+    this.music.gain.exponentialRampToValueAtTime(mode === 'race' ? 0.36 : 0.4, t + 0.35);
+    this.delay.delayTime.setValueAtTime(mode === 'race' ? RACE_SIXT * 3 : SIXT * 3, t);
+    this.step = 0; this.next = t + 0.06;
   }
 
   setMuted(m) { this.muted = m; if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05); }
   pause(p) { if (!this.ctx) return; if (p) this.ctx.suspend(); else this.ctx.resume(); }
-  intensity(v) { if (this.music) this.music.gain.setTargetAtTime(0.32 + v * 0.12, this.ctx.currentTime, 0.4); }
+  intensity(v) {
+    this.drive = v;
+    if (this.music && this.mode !== 'race') this.music.gain.setTargetAtTime(0.32 + v * 0.12, this.ctx.currentTime, 0.4);
+  }
 
   schedule() {
     const c = this.ctx;
     while (this.next < c.currentTime + 0.12) {
-      this.play(this.step, this.next);
-      const swing = this.step % 2 === 0 ? 1.1 : 0.9;
-      this.next += SIXT * swing;
-      this.step = (this.step + 1) % 64;
+      if (this.mode === 'race') {
+        this.playRace(this.step, this.next);
+        this.next += RACE_SIXT;
+        this.step = (this.step + 1) % 512; // 32 compassos
+      } else {
+        this.play(this.step % 64, this.next);
+        const swing = this.step % 2 === 0 ? 1.1 : 0.9;
+        this.next += SIXT * swing;
+        this.step = (this.step + 1) % 64;
+      }
     }
+  }
+
+  // ---------- tema da corrida ----------
+  // compassos 0–3 intro · 4–15 drop · 16–19 breakdown · 20–31 drop 2 (com lead)
+  playRace(st, t) {
+    const barN = Math.floor(st / 16), s = st % 16;
+    const bar = RACE_BARS[barN % 4];
+    const intro = barN < 4, brk = barN >= 16 && barN < 20, drop2 = barN >= 20;
+    const drums = !intro && !brk;
+    if ((barN === 4 || barN === 20) && s === 0) this.crash(t);
+    if ((barN === 3 || barN === 19) && s === 0) this.riser(t, RACE_SIXT * 16);
+    // break estilo jungle
+    if (drums) {
+      if (s === 0 || s === 10 || (s === 7 && barN % 2 === 1)) this.kick(t, 1.1);
+      if (s === 4 || s === 12) this.snare(t, 1);
+      if (s === 15 || (s === 9 && barN % 2 === 0) || (s === 2 && barN % 4 === 3)) this.snare(t, 0.3);
+      if (barN % 8 === 7 && s >= 12) this.snare(t, 0.35 + (s - 12) * 0.15);
+    } else if (intro && barN >= 2 && s % 4 === 0) this.kick(t, 0.5);
+    this.hat(t, s % 2 === 0 ? (s % 4 === 2 ? 0.75 : 0.45) : (drums ? 0.25 : 0.12));
+    if (drums && (s === 6 || s === 14)) this.openHat(t);
+    // stab de reggae no contratempo
+    if (s === 4 || s === 12 || (drop2 && s === 14)) this.skank(t, bar.chord, intro ? 0.5 : 0.85);
+    // baixo
+    if (!intro || barN >= 2) for (const [ps, semi, len] of REESE) if (ps === s) this.reese(t, bar.root - 12 + semi, len * RACE_SIXT, brk ? 0.4 : 1);
+    // pad e arpejo no breakdown/intro, lead no drop 2
+    if (brk && s === 0) this.pad(t, bar.chord, RACE_SIXT * 16);
+    if ((brk || intro) && s % 2 === 0) {
+      const n = bar.chord[(s / 2) % 3] + 12 + (s >= 8 ? 12 : 0);
+      this.pluck(t, n, intro ? 0.05 : 0.08);
+    }
+    if (drop2) {
+      const ls = (barN % 2) * 16 + s;
+      for (const [p, deg] of LEAD) if (p === ls) this.lead(t, 69 + PENTA[deg], RACE_SIXT * 2.6);
+    }
+  }
+  snare(t, v) {
+    const c = this.ctx, n = this.noiseSrc(t, 0.2), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass'; f.frequency.value = 1900; f.Q.value = 0.8;
+    this.env(g, t, 0.002, 0.42 * v, 0.16);
+    n.connect(f); f.connect(g); g.connect(this.music);
+    const o = c.createOscillator(), og = c.createGain(); o.type = 'triangle';
+    o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(170, t + 0.08);
+    this.env(og, t, 0.001, 0.3 * v, 0.09); o.connect(og); og.connect(this.music); o.start(t); o.stop(t + 0.12);
+    if (v > 0.8) { const sg = c.createGain(); sg.gain.value = 0.18; g.connect(sg); sg.connect(this.send); }
+  }
+  openHat(t) {
+    const c = this.ctx, n = this.noiseSrc(t, 0.2), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'highpass'; f.frequency.value = 6500;
+    this.env(g, t, 0.002, 0.07, 0.18);
+    n.connect(f); f.connect(g); g.connect(this.music);
+  }
+  crash(t) {
+    const c = this.ctx, n = this.noiseSrc(t, 1.6), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'highpass'; f.frequency.value = 3500;
+    this.env(g, t, 0.003, 0.16, 1.5);
+    n.connect(f); f.connect(g); g.connect(this.music);
+    const s = c.createGain(); s.gain.value = 0.3; g.connect(s); s.connect(this.send);
+  }
+  riser(t, dur) {
+    const c = this.ctx, n = this.noiseSrc(t, dur), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass'; f.Q.value = 3;
+    f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.14, t + dur * 0.95); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    n.connect(f); f.connect(g); g.connect(this.music);
+    const o = c.createOscillator(), og = c.createGain(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(880, t + dur);
+    og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.04, t + dur * 0.95); og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(og); og.connect(this.music); o.start(t); o.stop(t + dur + 0.02);
+  }
+  reese(t, m, dur, v = 1) {
+    const c = this.ctx, f = c.createBiquadFilter(), g = c.createGain();
+    // o filtro abre com a velocidade do jogador
+    const cut = 260 + 900 * this.drive;
+    f.type = 'lowpass'; f.Q.value = 6;
+    f.frequency.setValueAtTime(cut * 2.6, t); f.frequency.exponentialRampToValueAtTime(cut, t + Math.min(dur, 0.25));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32 * v, t + 0.01);
+    g.gain.setValueAtTime(0.28 * v, t + dur);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.06);
+    f.connect(g); g.connect(this.music);
+    const sub = c.createOscillator(), sg = c.createGain(); sub.type = 'sine'; sub.frequency.value = mtof(m - 12); sg.gain.value = 0.9;
+    sub.connect(sg); sg.connect(g);
+    for (const det of [-14, 14]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = det; o.connect(f); o.start(t); o.stop(t + dur + 0.08); }
+    sub.start(t); sub.stop(t + dur + 0.08);
+  }
+  pad(t, notes, dur) {
+    const c = this.ctx, f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'lowpass'; f.frequency.setValueAtTime(500, t); f.frequency.linearRampToValueAtTime(2400, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + dur * 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    f.connect(g); g.connect(this.music);
+    const s = c.createGain(); s.gain.value = 0.3; g.connect(s); s.connect(this.send);
+    for (const m of notes) for (const det of [-9, 9]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = det; o.connect(f); o.start(t); o.stop(t + dur + 0.05); }
+  }
+  pluck(t, m, v) {
+    const c = this.ctx, f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator();
+    o.type = 'square'; o.frequency.value = mtof(m);
+    f.type = 'lowpass'; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.12);
+    this.env(g, t, 0.002, v, 0.14);
+    o.connect(f); f.connect(g); g.connect(this.music);
+    const s = c.createGain(); s.gain.value = 0.5; g.connect(s); s.connect(this.send);
+    o.start(t); o.stop(t + 0.2);
+  }
+  lead(t, m, dur) {
+    const c = this.ctx, f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'lowpass'; f.frequency.setValueAtTime(4200, t); f.frequency.exponentialRampToValueAtTime(1400, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.075, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    f.connect(g); g.connect(this.music);
+    const s = c.createGain(); s.gain.value = 0.45; g.connect(s); s.connect(this.send);
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 6; lg.gain.value = 9; lfo.connect(lg);
+    for (const det of [-6, 6]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = mtof(m); o.detune.value = det; lg.connect(o.detune); o.connect(f); o.start(t); o.stop(t + dur + 0.02); }
+    lfo.start(t); lfo.stop(t + dur + 0.02);
   }
 
   play(st, t) {
@@ -91,10 +238,10 @@ export class GameAudio {
     return n;
   }
 
-  kick(t) {
+  kick(t, v = 1) {
     const c = this.ctx, o = c.createOscillator(), g = c.createGain();
-    o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
-    this.env(g, t, 0.004, 0.95, 0.38);
+    o.frequency.setValueAtTime(v > 1 ? 160 : 130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    this.env(g, t, 0.004, 0.95 * Math.min(v, 1), v > 1 ? 0.26 : 0.38);
     o.connect(g); g.connect(this.music); o.start(t); o.stop(t + 0.45);
   }
   rim(t, v) {
@@ -200,4 +347,9 @@ export class GameAudio {
   fall() { this.tone('sine', 700, 70, 0.9, 0.22, 0.3); }
   finish() { this.siren(1.8, 0.16); [0, 3, 7, 12, 15, 19].forEach((n, i) => setTimeout(() => this.tone('triangle', mtof(69 + n), mtof(69 + n) * 1.001, 0.4, 0.17, 0.4), i * 110)); }
   click() { this.tone('square', 900, 600, 0.05, 0.06); }
+  // contagem regressiva: 3, 2, 1 = bip curto · 0 = VAI!
+  count(n) {
+    if (n > 0) this.tone('square', 660, 660, 0.14, 0.12);
+    else { this.tone('square', 1320, 1320, 0.45, 0.14, 0.3); this.siren(0.6, 0.1); }
+  }
 }

@@ -6,8 +6,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures } from './textures.js';
-import { createSky } from './sky.js';
+import { createSky, setSkyTheme } from './sky.js';
 import { buildLevel, BASE } from './level.js';
+import { LEVELS, THEMES, stars } from './levels.js';
+import { Online } from './online.js';
 import { Player, PHYS, angDiff } from './player.js';
 import { Input } from './input.js';
 import { GameAudio } from './audio.js';
@@ -39,14 +41,14 @@ const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 3
 const sunDir = new THREE.Vector3(0.8, 0.2, 0.55).normalize();
 const sky = createSky(1500, sunDir);
 scene.add(sky);
-{
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(createSky(50, sunDir));
-  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  scene.environmentIntensity = 0.55;
-}
-scene.add(new THREE.HemisphereLight(0x9fb0ff, 0x6b4a3a, 0.85));
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+const envSky = createSky(50, sunDir);
+envScene.add(envSky);
+scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+scene.environmentIntensity = 0.55;
+const hemi = new THREE.HemisphereLight(0x9fb0ff, 0x6b4a3a, 0.85);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc596, 3.3);
 sun.castShadow = true;
 const SM = isTouch ? 1024 : 2048;
@@ -83,7 +85,79 @@ let respawnT = 0;
 const cam = { yaw: 0, pitch: 0.26, dist: 5.4, cur: 5.4, target: new THREE.Vector3(), shake: 0, fov: 62 };
 const ray = new THREE.Raycaster();
 let best = null;
-try { best = JSON.parse(localStorage.getItem('rastax.best') || 'null'); } catch { best = null; }
+let T = null;
+const online = new Online();
+
+// ---------- fases ----------
+const customSeed = params.has('seed') ? Number(params.get('seed')) || 7 : 0; // ?seed=N: cidade avulsa, fora do ranking
+let faseIdx = 0;
+{
+  let f = Number(params.get('fase'));
+  if (!f) { try { f = Number(localStorage.getItem('rastax.fase')); } catch { f = 0; } }
+  if (f >= 1 && f <= LEVELS.length) faseIdx = f - 1;
+}
+const bestKey = (n) => (n === 1 ? 'rastax.best' : `rastax.best.f${n}`);
+function loadBest(n) { try { return JSON.parse(localStorage.getItem(bestKey(n)) || 'null'); } catch { return null; } }
+// tempo-alvo do rank S: proporcional ao comprimento do percurso (fase 1 ≈ 150 s)
+const PAR_PER_M = 150 / 595;
+function applyTheme(th) {
+  setSkyTheme(sky, th); setSkyTheme(envSky, th);
+  sunDir.fromArray(th.sunDir).normalize();
+  scene.fog.color.setHex(th.fog); scene.fog.near = th.fogNear; scene.fog.far = th.fogFar;
+  sun.color.setHex(th.sun); sun.intensity = th.sunInt;
+  hemi.color.setHex(th.hemiSky); hemi.groundColor.setHex(th.hemiGround); hemi.intensity = th.hemiInt;
+  rim.color.setHex(th.rim);
+  renderer.toneMappingExposure = th.exposure;
+  scene.environmentIntensity = th.env;
+  const old = scene.environment;
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+  if (old) old.dispose();
+}
+function loadFase(i) {
+  faseIdx = i;
+  const lv = LEVELS[i];
+  const th = THEMES[lv.theme];
+  if (level) level.dispose();
+  level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : { seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th });
+  level.par = Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
+  applyTheme(th);
+  $('cpTotal').textContent = level.checkpoints.length;
+  $('seedTotal').textContent = level.seeds.length;
+  best = loadBest(lv.n);
+  Rank.setFase(lv.n);
+  try { localStorage.setItem('rastax.fase', String(lv.n)); } catch { /* sem storage */ }
+  if (player) resetRun();
+  drawFasePicker();
+}
+let faseTimer = 0;
+function selectFase(i) {
+  if (state !== 'title' && state !== 'finish') return;
+  if (online.active && !online.isHost) return;
+  i = (i + LEVELS.length) % LEVELS.length;
+  faseIdx = i;
+  drawFasePicker(true);
+  clearTimeout(faseTimer);
+  // reconstrói só quando o jogador parar de trocar
+  faseTimer = setTimeout(() => {
+    loadFase(i);
+    if (state === 'finish') backToTitle();
+    if (online.active && online.isHost) online.setFase(i + 1).catch((e) => toast(e.message));
+  }, 220);
+  audio.click();
+}
+function drawFasePicker(pending = false) {
+  const lv = LEVELS[faseIdx];
+  $('faseNum').textContent = `FASE ${String(lv.n).padStart(2, '0')}`;
+  $('faseStars').textContent = '★'.repeat(stars(lv)) + '☆'.repeat(5 - stars(lv));
+  $('faseName').textContent = customSeed ? `Cidade ${customSeed}` : lv.name;
+  const b = loadBest(lv.n);
+  $('faseBest').textContent = b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name;
+  $('tagLine').textContent = `PARKOUR NOS TELHADOS · ${THEMES[lv.theme].name.toUpperCase()}`;
+  $('fasePick').classList.toggle('busy', pending);
+  const locked = online.active && !online.isHost;
+  $('fasePick').classList.toggle('locked', locked);
+  $('bestLine').textContent = '';
+}
 
 // ---------- personagens ----------
 // RASTA 01 é a skin original (ME003); 02–08 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
@@ -127,12 +201,10 @@ function toast(html, dur = 2.6, cls = '') {
 async function boot() {
   setLoading(0.04, 'Preparando a cidade…');
   try { await Promise.race([document.fonts.load('64px Bungee'), new Promise((r) => setTimeout(r, 1800))]); } catch { /* fonte opcional */ }
-  const T = makeTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  T = makeTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   setLoading(0.12, 'Erguendo os prédios…');
-  level = buildLevel(scene, T, Number(params.get('seed')) || 7);
+  loadFase(faseIdx);
   fx = new FX(scene, T);
-  $('cpTotal').textContent = level.checkpoints.length;
-  $('seedTotal').textContent = level.seeds.length;
   const prog = (e) => { if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…'); };
   let gltf;
   try { gltf = await loadChar(CHARS[charIdx], prog); } catch (err) {
@@ -147,12 +219,13 @@ async function boot() {
   setLoading(1, 'Pronto!');
   renderer.compile(scene, camera);
   $('loading').classList.add('hide');
-  if (best) $('bestLine').textContent = `Seu recorde: ${fmt(best.time)} · rank ${best.rank}`;
   state = 'title';
   $('title').classList.add('show');
+  drawFasePicker();
   if (params.has('auto')) startGame();
   preloadAllChars();
-  window.__rastax = { get player() { return player; }, level, selectChar, cam, get state() { return state; }, teleport, startGame, input };
+  if (params.get('sala')) openOnline(params.get('sala'));
+  window.__rastax = { get player() { return player; }, get level() { return level; }, selectChar, selectFase, loadFase, online, remotes, cam, get state() { return state; }, teleport, startGame, input, audio };
 }
 
 // ---------- seleção de personagem (tela inicial) ----------
@@ -242,6 +315,7 @@ async function selectChar(i) {
     setThumb(i, gltf);
     if (charWant < 0 && state === 'title') swapPlayer(gltf);
     try { localStorage.setItem('rastax.char', c.id); } catch { /* sem storage */ }
+    online.char = c.id;
   } catch (err) {
     console.error(err);
     toast(`Não deu para carregar <b>${c.name}</b>`, 2.4);
@@ -268,12 +342,20 @@ function swapPlayer(gltf) {
 }
 function backToTitle() {
   audio.click();
+  audio.setMusic('menu');
   $('finish').classList.remove('show');
+  $('hud').classList.remove('show');
+  $('countdown').className = '';
+  document.body.classList.remove('playing');
+  input.enabled = false;
+  onlineRace = false;
   resetRun();
   player.emote = 'vibe';
   state = 'title';
   $('title').classList.add('show');
-  if (best) $('bestLine').textContent = `Seu recorde: ${fmt(best.time)} · rank ${best.rank}`;
+  for (const r of remotes.values()) { r.player.root.visible = false; r.tag.visible = false; }
+  drawFasePicker();
+  drawLobby();
 }
 
 function resetRun() {
@@ -293,7 +375,10 @@ function teleport(i) {
 }
 
 function startGame() {
+  if (online.active) return; // na sala quem inicia é o dono, para todos
   audio.init();
+  audio.setMusic('race');
+  onlineRace = false;
   $('title').classList.remove('show');
   $('finish').classList.remove('show');
   $('hud').classList.add('show');
@@ -329,9 +414,10 @@ function respawn(countFall) {
 }
 
 function rankFor(t, frac) {
-  if (t < 150 && frac >= 0.85) return 'S';
-  if (t < 200 && frac >= 0.6) return 'A';
-  if (t < 280) return 'B';
+  const par = level.par || 150;
+  if (t < par && frac >= 0.85) return 'S';
+  if (t < par * 1.33 && frac >= 0.6) return 'A';
+  if (t < par * 1.87) return 'B';
   return 'C';
 }
 
@@ -339,6 +425,11 @@ function finishRun() {
   state = 'finish';
   player.emote = 'victory';
   audio.finish();
+  audio.setMusic('menu');
+  const wasOnline = onlineRace;
+  if (wasOnline) { myFinish = runTime; online.finish(raceId, runTime); }
+  $('finish').classList.toggle('online', wasOnline);
+  drawResults();
   input.enabled = false;
   if (document.exitPointerLock) document.exitPointerLock();
   const frac = seedsGot / level.seeds.length;
@@ -349,9 +440,11 @@ function finishRun() {
   $('fRank').textContent = rank;
   $('fRank').className = 'rank r' + rank;
   let rec = false;
-  if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem('rastax.best', JSON.stringify(best)); } catch { /* sem storage */ } }
+  if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem(bestKey(LEVELS[faseIdx].n), JSON.stringify(best)); } catch { /* sem storage */ } }
   $('fBest').textContent = rec ? 'NOVO RECORDE!' : `Recorde: ${fmt(best.time)}`;
-  sendRun({ time: runTime, seeds: seedsGot, rank });
+  $('fFase').textContent = `FASE ${String(LEVELS[faseIdx].n).padStart(2, '0')} · ${LEVELS[faseIdx].name}`;
+  $('btnNext').hidden = wasOnline || faseIdx >= LEVELS.length - 1;
+  sendRun({ time: runTime, seeds: seedsGot, rank, fase: LEVELS[faseIdx].n });
   $('hud').classList.remove('show');
   document.body.classList.remove('playing');
   setTimeout(() => $('finish').classList.add('show'), 900);
@@ -369,7 +462,7 @@ const tmpV = new THREE.Vector3(), off = new THREE.Vector3();
 let viewShift = 0;
 function updateCamera(dt) {
   const lk = input.consumeLook();
-  if (state === 'play') { cam.yaw -= lk.x; cam.pitch = clamp(cam.pitch + lk.y, -0.5, 1.05); }
+  if (state === 'play' || state === 'countdown') { cam.yaw -= lk.x; cam.pitch = clamp(cam.pitch + lk.y, -0.5, 1.05); }
   const hs = player.hs;
   const now = performance.now();
   if (state === 'play' && now - input.lastLookTime > 1300 && hs > 1.5 && player.state !== 'climb') {
@@ -404,7 +497,7 @@ function updateCamera(dt) {
   if (state === 'title') tmpV.y -= 0.35;
   camera.lookAt(tmpV);
   // tela larga: empurra o personagem para a direita, longe do painel da esquerda
-  const shiftT = state === 'title' && innerWidth > 760 ? 0.17 : 0;
+  const shiftT = state === 'title' && innerWidth > 760 ? (online.active ? 0.02 : 0.17) : 0;
   viewShift = damp(viewShift, shiftT, 5, dt);
   if (viewShift > 0.002) camera.setViewOffset(innerWidth, innerHeight, -innerWidth * viewShift, 0, innerWidth, innerHeight);
   else if (camera.view && camera.view.enabled) camera.clearViewOffset();
@@ -444,10 +537,12 @@ function play(dt) {
   if (inp.respawn) respawn(false);
   if (respawnT > 0) { respawnT -= dt; inp.x = inp.y = 0; inp.jumpPressed = false; }
 
-  gameTime += dt; runTime += dt;
+  gameTime += dt;
+  runTime = onlineRace ? Math.max(0, (online.serverNow() - raceStartAt) / 1000) : runTime + dt;
   level.update(dt, gameTime);
   player.update(dt, inp, cam.yaw, level.boxes);
   handleEvents();
+  if (onlineRace) sendMyState(dt);
 
   pc.copy(player.pos); pc.y += 0.95;
   for (let i = 0; i < level.seeds.length; i++) {
@@ -486,7 +581,7 @@ function toggleMute() {
   $('btnMute').textContent = audio.muted ? '🔇' : '🔊';
 }
 
-let last = performance.now(), pickDir = 0;
+let last = performance.now(), pickDir = 0, pickDirY = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 1 / 20);
@@ -498,14 +593,19 @@ renderer.setAnimationLoop(() => {
   else {
     const inp = input.poll();
     if (state === 'pause' && inp.pause) setPause(false);
-    // setas, A/D ou direcional do controle trocam o personagem na tela inicial
+    // ←/→ trocam o personagem e ↑/↓ a fase na tela inicial (teclado ou controle)
     const dir = state === 'title' && Math.abs(inp.x) > 0.6 ? Math.sign(inp.x) : 0;
     if (dir && dir !== pickDir && !uiBusyNow()) selectChar(charIdx + dir);
     pickDir = dir;
+    const dirY = state === 'title' && Math.abs(inp.y) > 0.6 ? Math.sign(inp.y) : 0;
+    if (dirY && dirY !== pickDirY && !uiBusyNow()) selectFase(faseIdx - dirY);
+    pickDirY = dirY;
+    if (state === 'countdown') tickCountdown();
     level.update(dt, gameTime);
-    if (state === 'title' || state === 'finish') player.update(dt, { x: 0, y: 0, jump: false, jumpPressed: false, sprint: false }, cam.yaw, level.boxes);
+    if (state === 'title' || state === 'finish' || state === 'countdown') player.update(dt, { x: 0, y: 0, jump: false, jumpPressed: false, sprint: false }, cam.yaw, level.boxes);
     player.ev.length = 0;
   }
+  if (remotes.size) updateRemotes(dt);
   if (state !== 'pause') {
     player.animate(dt);
     fx.update(dt, camera.position);
@@ -516,8 +616,8 @@ renderer.setAnimationLoop(() => {
 });
 
 // ---------- ranking (Clerk + /api/ranking) ----------
-// só a cidade padrão (seed 7) entra no ranking global
-const rankedLevel = !params.has('seed') || Number(params.get('seed')) === 7;
+// cada fase tem o seu TOP 10; cidades avulsas (?seed=N) ficam de fora
+const rankedLevel = !customSeed;
 function syncAccount() {
   const u = Rank.currentUser();
   const auth = Rank.authAvailable();
@@ -536,6 +636,7 @@ function drawBoard() {
 }
 function openRank() {
   audio.click();
+  $('rankTitle').textContent = `TOP 10 · FASE ${String(LEVELS[faseIdx].n).padStart(2, '0')}`;
   $('rankPanel').classList.add('show');
   drawBoard();
   Rank.refreshTop().then(drawBoard);
@@ -564,7 +665,7 @@ $('btnRank2').addEventListener('click', openRank);
 $('btnRankClose').addEventListener('click', () => { audio.click(); $('rankPanel').classList.remove('show'); });
 $('btnLogin').addEventListener('click', () => { audio.click(); Rank.signIn(); });
 $('btnUser').addEventListener('click', () => Rank.openProfile());
-const uiBusyNow = () => $('rankPanel').classList.contains('show') || !!document.querySelector('.cl-modalBackdrop');
+const uiBusyNow = () => $('rankPanel').classList.contains('show') || $('onlinePanel').classList.contains('show') || !!document.querySelector('.cl-modalBackdrop');
 const uiBusy = (e) => $('rankPanel').classList.contains('show') || e.target.closest?.('input, textarea, [contenteditable], .cl-rootBox, .cl-modalBackdrop') || document.querySelector('.cl-modalBackdrop');
 
 // ---------- UI ----------
@@ -575,13 +676,286 @@ $('btnChar').addEventListener('click', backToTitle);
 $('btnResume').addEventListener('click', () => setPause(false));
 $('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
 $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
+$('btnNext').addEventListener('click', () => { audio.click(); loadFase(Math.min(LEVELS.length - 1, faseIdx + 1)); state = 'title'; startGame(); });
+$('faPrev').addEventListener('click', () => selectFase(faseIdx - 1));
+$('faNext').addEventListener('click', () => selectFase(faseIdx + 1));
+$('btnOnline').addEventListener('click', () => openOnline());
+$('btnOnClose').addEventListener('click', () => { audio.click(); $('onlinePanel').classList.remove('show'); });
+$('btnCreate').addEventListener('click', () => onlineAction('create'));
+$('btnJoin').addEventListener('click', () => onlineAction('join'));
+$('onCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') onlineAction('join'); });
+$('btnStart').addEventListener('click', () => { audio.click(); online.start().catch((e) => toast(e.message)); });
+$('btnLeave').addEventListener('click', leaveRoom);
+$('btnLobby').addEventListener('click', backToTitle);
+$('btnCopy').addEventListener('click', () => {
+  const url = `${location.origin}${location.pathname}?sala=${online.code}`;
+  navigator.clipboard?.writeText(url).then(() => toast('Link da sala copiado!', 1.6), () => toast(`Código: <b>${online.code}</b>`, 2));
+});
 $('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(); toggleMute(); });
 $('btnPauseT').addEventListener('click', () => setPause(true));
 addEventListener('keydown', (e) => {
   if (uiBusy(e)) { if (e.code === 'Escape') $('rankPanel').classList.remove('show'); return; }
-  if (state === 'title' && (e.code === 'Enter' || e.code === 'Space')) startGame();
+  if (state === 'title' && !online.active && !uiBusyNow() && (e.code === 'Enter' || e.code === 'Space')) startGame();
   else if (state === 'finish' && e.code === 'Enter' && $('finish').classList.contains('show')) startGame();
 });
+
+// ---------- modo online ----------
+const remotes = new Map();   // pid → { player, tag, char, snaps, delay, fin, cp, name }
+let onlineRace = false, raceId = 0, raceStartAt = 0, myFinish = null, lastCount = 99, sendAcc = 0;
+
+function myName() {
+  let n = '';
+  try { n = localStorage.getItem('rastax.name') || ''; } catch { /* ok */ }
+  const u = Rank.currentUser();
+  return n || (u && (u.username || u.firstName)) || `Rasta${Math.floor(100 + Math.random() * 900)}`;
+}
+function openOnline(code = '') {
+  audio.click();
+  if (online.active) return;
+  $('onName').value = myName();
+  if (code) $('onCode').value = String(code).toUpperCase().slice(0, 4);
+  $('onMsg').textContent = '';
+  $('onlinePanel').classList.add('show');
+}
+async function onlineAction(op) {
+  const name = $('onName').value.trim() || myName();
+  try { localStorage.setItem('rastax.name', name); } catch { /* ok */ }
+  const code = $('onCode').value.trim().toUpperCase();
+  if (op === 'join' && code.length !== 4) { $('onMsg').textContent = 'Digite o código de 4 letras da sala.'; return; }
+  $('onMsg').textContent = op === 'create' ? 'Criando sala…' : 'Entrando…';
+  for (const b of ['btnCreate', 'btnJoin']) $(b).disabled = true;
+  try {
+    online.char = CHARS[charIdx].id;
+    if (op === 'create') await online.create(name, CHARS[charIdx].id, LEVELS[faseIdx].n);
+    else await online.join(code, name, CHARS[charIdx].id);
+    $('onlinePanel').classList.remove('show');
+    audio.init();
+    toast(op === 'create' ? `Sala <b>${online.code}</b> criada — mande o código para a galera` : `Você entrou na sala <b>${online.code}</b>`, 3);
+  } catch (e) {
+    $('onMsg').textContent = /HTTP 404|Failed to fetch|Unexpected/i.test(e.message) && location.hostname === 'localhost'
+      ? 'Servidor online indisponível aqui (use "vercel dev" ou o site publicado).' : e.message;
+  }
+  for (const b of ['btnCreate', 'btnJoin']) $(b).disabled = false;
+}
+function leaveRoom() {
+  audio.click();
+  online.leave();
+  clearRemotes();
+  if (state !== 'title') backToTitle();
+  toast('Você saiu da sala', 1.6);
+}
+function clearRemotes() {
+  for (const r of remotes.values()) { scene.remove(r.player.root); scene.remove(r.tag); r.player.mixer.stopAllAction(); r.tag.material.map.dispose(); r.tag.material.dispose(); }
+  remotes.clear();
+}
+
+online.onError = (msg) => { toast(msg, 3); clearRemotes(); if (state !== 'title') backToTitle(); drawLobby(); };
+online.onRoom = (room) => {
+  document.body.classList.toggle('inroom', !!room);
+  if (!room) { clearRemotes(); drawLobby(); drawFasePicker(); return; }
+  // quem não é o dono segue a fase escolhida na sala
+  if (!online.isHost && room.fase !== LEVELS[faseIdx].n && (state === 'title' || state === 'finish')) loadFase(room.fase - 1);
+  // saiu alguém: tira o boneco
+  for (const id of [...remotes.keys()]) if (!room.players.some((p) => p.id === id)) { const r = remotes.get(id); scene.remove(r.player.root); scene.remove(r.tag); remotes.delete(id); }
+  for (const p of room.players) { const r = remotes.get(p.id); if (r && p.finish != null && r.fin == null) remoteFinished(p.id, p.finish); }
+  for (const p of room.players) if (p.id !== online.pid) ensureRemote(p).catch(() => {});
+  if (room.status === 'race' && room.race !== raceId && state !== 'loading') beginOnlineRace(room);
+  drawLobby();
+  if (state === 'finish') drawResults();
+};
+online.onState = (id, st, viaRelay) => {
+  const r = remotes.get(id);
+  if (!r || st.r !== raceId) return;
+  r.delay = viaRelay ? 450 : 130;
+  r.snaps.push({ t: performance.now(), ...st });
+  if (r.snaps.length > 40) r.snaps.splice(0, r.snaps.length - 40);
+  r.cp = st.cp;
+};
+online.onMsg = (id, m) => { if (m.k === 'fin' && m.race === raceId) remoteFinished(id, m.time); };
+
+function remoteFinished(id, time) {
+  const r = remotes.get(id);
+  if (!r || r.fin != null) return;
+  r.fin = time;
+  const pos = 1 + [...remotes.values()].filter((x) => x !== r && x.fin != null && x.fin < time).length + (myFinish != null && myFinish < time ? 1 : 0);
+  if (state === 'play' || state === 'finish') toast(`<b>${esc(r.name)}</b> chegou em ${pos}º — ${fmt(time)}`, 2.6);
+  if (state === 'finish') drawResults();
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function drawLobby() {
+  const room = online.room;
+  const show = !!room && state === 'title';
+  $('lobby').classList.toggle('show', show);
+  if (!room) return;
+  $('lobCode').textContent = room.code;
+  $('lobList').innerHTML = room.players.map((p) => {
+    const ch = CHARS.find((c) => c.id === p.char) || CHARS[0];
+    const ci = CHARS.indexOf(ch);
+    const img = thumbs[ci] ? `<img src="${thumbs[ci]}" alt="">` : '<i class="noav"></i>';
+    return `<li class="${p.id === online.pid ? 'me' : ''}">${img}<span class="nm">${esc(p.name)}${p.host ? ' 👑' : ''}</span><span class="rk">${ch.name}</span></li>`;
+  }).join('') + (room.players.length < 5 ? `<li class="empty">${5 - room.players.length} vaga(s) — código <b>${room.code}</b></li>` : '');
+  const lv = LEVELS[room.fase - 1];
+  $('lobFase').innerHTML = `FASE ${String(lv.n).padStart(2, '0')} · <b>${esc(lv.name)}</b>`;
+  const racing = room.status === 'race';
+  $('btnStart').hidden = !online.isHost;
+  $('btnStart').disabled = racing;
+  $('lobHint').textContent = racing ? 'Corrida em andamento…' : online.isHost ? 'Escolha a fase e o personagem, depois inicie.' : 'Esperando o dono da sala iniciar…';
+}
+
+// posição inicial lado a lado conforme a vaga do jogador na sala
+function slotPos(slot) {
+  const s = level.start, side = (slot - 2) * 1.3;
+  return s.pos.clone().add(new THREE.Vector3(Math.cos(s.yaw) * side, 0, -Math.sin(s.yaw) * side));
+}
+
+const remotePending = new Map();
+function ensureRemote(p) {
+  const r = remotes.get(p.id);
+  if (r && r.char === p.char) { r.name = p.name; return Promise.resolve(r); }
+  const key = p.id + ':' + p.char;
+  if (!remotePending.has(key)) remotePending.set(key, makeRemote(p).finally(() => remotePending.delete(key)));
+  return remotePending.get(key);
+}
+async function makeRemote(p) {
+  let r = remotes.get(p.id);
+  const ch = CHARS.find((c) => c.id === p.char) || CHARS[0];
+  let gltf;
+  try { gltf = await loadChar(ch); } catch { gltf = await loadChar(CHARS[0]); }
+  if (r) { scene.remove(r.player.root); scene.remove(r.tag); }
+  if (!online.room || !online.room.players.some((x) => x.id === p.id)) return null; // saiu enquanto carregava
+  const pl = new Player({ scene: cloneSkinned(gltf.scene), animations: gltf.animations }, scene);
+  const tag = nameTag(p.name);
+  scene.add(tag);
+  // só aparece durante a corrida; se trocou de boneco no meio, herda a posição
+  const keep = r && r.player.root.visible && onlineRace;
+  pl.root.visible = keep; tag.visible = keep;
+  r = { player: pl, tag, char: p.char, snaps: r ? r.snaps : [], delay: 130, fin: r ? r.fin : null, cp: r ? r.cp : -1, name: p.name };
+  remotes.set(p.id, r);
+  return r;
+}
+function nameTag(name) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(20,8,18,.72)';
+  g.beginPath(); g.roundRect(8, 10, 240, 44, 22); g.fill();
+  g.font = '700 26px Rubik, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffc61a'; g.fillText(name.slice(0, 16), 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, toneMapped: false }));
+  sp.scale.set(1.6, 0.4, 1);
+  sp.renderOrder = 20;
+  return sp;
+}
+
+async function beginOnlineRace(room) {
+  raceId = room.race; raceStartAt = room.startAt; myFinish = null; lastCount = 99;
+  if (room.fase !== LEVELS[faseIdx].n) loadFase(room.fase - 1);
+  $('title').classList.remove('show'); $('finish').classList.remove('show'); $('pause').classList.remove('show'); $('onlinePanel').classList.remove('show');
+  $('lobby').classList.remove('show');
+  resetRun();
+  const me = online.me();
+  const sp = slotPos(me ? me.slot : 0);
+  player.reset(sp, level.start.yaw);
+  player.emote = null;
+  cam.yaw = level.start.yaw; cam.pitch = 0.26;
+  onlineRace = true;
+  state = 'countdown';
+  input.enabled = true;
+  $('hud').classList.add('show');
+  document.body.classList.add('playing');
+  audio.init(); audio.setMusic('race');
+  // bonecos dos outros, já nas posições de largada
+  for (const p of room.players) {
+    if (p.id === online.pid) continue;
+    const r = await ensureRemote(p);
+    if (!r) continue;
+    r.fin = null; r.cp = -1; r.snaps.length = 0; r.name = p.name;
+    const q = slotPos(p.slot);
+    r.snaps.push({ t: performance.now(), p: [q.x, q.y, q.z], y: level.start.yaw, hs: 0, vy: 0, g: 1, air: 0, s: 'm', r: raceId, cp: -1 });
+    r.player.root.visible = true; r.tag.visible = true;
+  }
+}
+addEventListener('pagehide', () => online.leaveBeacon());
+function tickCountdown() {
+  const ms = raceStartAt - online.serverNow();
+  const n = Math.ceil(ms / 1000);
+  const el = $('countdown');
+  if (ms <= 0) {
+    state = 'play';
+    audio.count(0);
+    el.textContent = 'VAI!'; el.className = 'show go';
+    setTimeout(() => { if ($('countdown').classList.contains('go')) $('countdown').className = ''; }, 900);
+    toast('Chegue ao <b>PORTAL</b> antes da galera!', 2.6);
+    return;
+  }
+  if (n !== lastCount && n <= 5) {
+    lastCount = n;
+    if (n <= 3) audio.count(n);
+    el.textContent = n; el.className = 'show'; void el.offsetWidth; el.className = 'show pop';
+  }
+}
+
+const r2 = (v) => Math.round(v * 100) / 100;
+function sendMyState(dt) {
+  sendAcc += dt;
+  if (sendAcc < 1 / 15) return;
+  sendAcc = 0;
+  const p = player, c = p.climb;
+  online.sendState({
+    r: raceId, p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], y: r2(p.yaw), hs: r2(p.hs), vy: r2(p.vel.y),
+    g: p.ground ? 1 : 0, air: r2(p.airTime), s: p.state === 'climb' ? 'c' : 'm',
+    ...(c ? { ck: c.kind, ct: r2(c.t), ts: r2(c.ts) } : {}), cp: cpIndex,
+  });
+}
+
+const GROUND = { type: 'solid' };
+const ra = new THREE.Vector3(), rb = new THREE.Vector3();
+let boardAcc = 0;
+function updateRemotes(dt) {
+  const now = performance.now();
+  for (const r of remotes.values()) {
+    const pl = r.player, sn = r.snaps;
+    if (!sn.length || !pl.root.visible) continue;
+    const rt = now - r.delay;
+    let a = sn[0], b = sn[sn.length - 1];
+    for (let i = sn.length - 1; i > 0; i--) if (sn[i - 1].t <= rt) { a = sn[i - 1]; b = sn[i]; break; }
+    const k = b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1) : 1;
+    ra.fromArray(a.p); rb.fromArray(b.p);
+    pl.pos.lerpVectors(ra, rb, k);
+    pl.root.position.copy(pl.pos);
+    pl.yaw = a.y + angDiff(a.y, b.y) * k;
+    pl.hs = b.hs; pl.vel.y = b.vy; pl.ground = b.g ? GROUND : null; pl.airTime = b.air; pl.time += dt;
+    if (b.s === 'c' && b.ck) {
+      pl.state = 'climb';
+      pl.climb = { kind: b.ck, t: b.ct + Math.max(0, rt - b.t) / 1000 * (b.ts || 1), ts: b.ts || 1, dur: b.ck === 'climb' ? pl.climbDur : pl.dur.mantle };
+    } else { pl.state = 'move'; pl.climb = null; }
+    pl.emote = r.fin != null ? 'victory' : null;
+    pl.animate(dt);
+    r.tag.position.set(pl.pos.x, pl.pos.y + 2.25, pl.pos.z);
+    r.tag.visible = pl.root.visible;
+  }
+  boardAcc += dt;
+  if (onlineRace && boardAcc > 0.25) { boardAcc = 0; drawRaceBoard(); }
+}
+
+// classificação ao vivo: quem chegou (por tempo) e depois quem passou mais checkpoints
+function standings() {
+  const rows = [{ id: online.pid, name: online.me()?.name || 'Você', fin: myFinish, cp: cpIndex, me: true }];
+  for (const [id, r] of remotes) if (online.room?.players.some((p) => p.id === id)) rows.push({ id, name: r.name, fin: r.fin, cp: r.cp, me: false });
+  return rows.sort((a, b) => (a.fin != null) !== (b.fin != null) ? (a.fin != null ? -1 : 1) : a.fin != null ? a.fin - b.fin : b.cp - a.cp);
+}
+function drawRaceBoard() {
+  const tot = level.checkpoints.length;
+  $('raceBoard').innerHTML = standings().map((r, i) => `<div class="${r.me ? 'me' : ''}"><b>${i + 1}º</b> ${esc(r.name)} <span>${r.fin != null ? fmt(r.fin) : `CP ${Math.max(0, r.cp + 1)}/${tot}`}</span></div>`).join('');
+}
+function drawResults() {
+  if (!onlineRace && !$('finish').classList.contains('online')) return;
+  const tot = level.checkpoints.length;
+  $('fResults').innerHTML = standings().map((r, i) => `<li class="${r.me ? 'me' : ''}"><span class="pos p${i + 1}">${i + 1}</span><span class="nm">${esc(r.name)}</span><b class="tm">${r.fin != null ? fmt(r.fin) : `correndo · CP ${Math.max(0, r.cp + 1)}/${tot}`}</b></li>`).join('');
+}
 
 boot().catch((err) => {
   console.error(err);

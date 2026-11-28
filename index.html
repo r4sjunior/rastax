@@ -33,7 +33,16 @@
     <div class="title-inner">
       <div class="stripe"><i></i><i></i><i></i></div>
       <div class="logo"><span>RASTA</span><span class="x">X</span></div>
-      <div class="tag">PARKOUR NOS TELHADOS · PÔR DO SOL</div>
+      <div id="tagLine" class="tag">PARKOUR NOS TELHADOS · PÔR DO SOL</div>
+      <div id="fasePick" class="fasepick">
+        <button id="faPrev" class="arrow sm" aria-label="Fase anterior">▲</button>
+        <div class="fainfo">
+          <div class="falabel"><span id="faseNum">FASE 01</span> <span id="faseStars" class="stars">★☆☆☆☆</span></div>
+          <div id="faseName" class="faname">Telhados ao Pôr do Sol</div>
+          <div id="faseBest" class="fabest"></div>
+        </div>
+        <button id="faNext" class="arrow sm" aria-label="Próxima fase">▼</button>
+      </div>
       <div id="charPick" class="charpick">
         <button id="chPrev" class="arrow" aria-label="Personagem anterior">◀</button>
         <div class="chinfo">
@@ -49,12 +58,13 @@
       <button id="btnPlay" class="btn big">JOGAR</button>
       <div id="bestLine" class="best"></div>
       <div class="acct">
+        <button id="btnOnline" class="btn ghost sm">🌐 ONLINE</button>
         <button id="btnRank" class="btn ghost sm">🏆 TOP 10</button>
         <button id="btnLogin" class="btn ghost sm" hidden>ENTRAR</button>
         <button id="btnUser" class="user" hidden><img id="userAv" alt=""><span id="userName"></span></button>
       </div>
       <div class="controls desk">
-        <div><kbd>W A S D</kbd> mover</div>
+        <div><kbd>W A S D</kbd> mover · <kbd>↑↓</kbd> fase</div>
         <div><kbd>MOUSE</kbd> câmera</div>
         <div><kbd>ESPAÇO</kbd> pular</div>
         <div><kbd>SHIFT</kbd> correr</div>
@@ -73,6 +83,7 @@
     <div class="tl">
       <div id="timer">00:00.00</div>
       <div class="cp">CHECKPOINT <b id="cpCount">0</b>/<span id="cpTotal">0</span></div>
+      <div id="raceBoard" class="raceboard"></div>
     </div>
     <div class="tr">
       <div id="seedBox"><i class="orb"></i><b id="seedCount">0</b><span>/<span id="seedTotal">0</span></span></div>
@@ -100,6 +111,7 @@
     <div class="panel">
       <div class="stripe"><i></i><i></i><i></i></div>
       <h2>CHEGOU!</h2>
+      <div id="fFase" class="ffase"></div>
       <div id="fRank" class="rank">S</div>
       <div class="stats">
         <div><span>TEMPO</span><b id="fTime">0</b></div>
@@ -107,8 +119,11 @@
         <div><span>QUEDAS</span><b id="fFalls">0</b></div>
       </div>
       <div id="fBest" class="best"></div>
+      <ol id="fResults" class="board results"></ol>
       <div id="fSubmit" class="submit"></div>
       <button id="btnAgain" class="btn big">JOGAR DE NOVO</button>
+      <button id="btnNext" class="btn">PRÓXIMA FASE ▶</button>
+      <button id="btnLobby" class="btn big">VOLTAR À SALA</button>
       <div><button id="btnChar" class="btn ghost sm">👤 PERSONAGEM</button><button id="btnRank2" class="btn ghost sm">🏆 TOP 10</button></div>
     </div>
   </div>
@@ -116,12 +131,37 @@
   <div id="rankPanel" class="panel-wrap">
     <div class="panel rankbox">
       <div class="stripe"><i></i><i></i><i></i></div>
-      <h2>TOP 10</h2>
+      <h2 id="rankTitle">TOP 10</h2>
       <ol id="rankList" class="board"><li class="empty">Carregando…</li></ol>
       <div id="rankHint" class="best"></div>
       <button id="btnRankClose" class="btn">FECHAR</button>
     </div>
   </div>
+
+  <div id="onlinePanel" class="panel-wrap">
+    <div class="panel onbox">
+      <div class="stripe"><i></i><i></i><i></i></div>
+      <h2>ONLINE</h2>
+      <p class="best">Corra ao mesmo tempo com até 5 rastas.</p>
+      <label class="fld"><span>SEU NOME</span><input id="onName" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
+      <button id="btnCreate" class="btn">CRIAR SALA</button>
+      <div class="or">ou entre com o código da sala</div>
+      <div class="joinrow"><input id="onCode" maxlength="4" placeholder="ABCD" autocapitalize="characters" spellcheck="false"><button id="btnJoin" class="btn">ENTRAR</button></div>
+      <div id="onMsg" class="submit"></div>
+      <button id="btnOnClose" class="btn ghost sm">VOLTAR</button>
+    </div>
+  </div>
+
+  <div id="lobby" class="lobby">
+    <div class="lobhead"><span>SALA</span><b id="lobCode">----</b><button id="btnCopy" class="ic" title="Copiar link da sala">🔗</button></div>
+    <ol id="lobList" class="board lobl"></ol>
+    <div id="lobFase" class="lobfase"></div>
+    <div id="lobHint" class="best"></div>
+    <button id="btnStart" class="btn">INICIAR CORRIDA</button>
+    <button id="btnLeave" class="btn ghost sm">SAIR DA SALA</button>
+  </div>
+
+  <div id="countdown"></div>
 
   <script type="module" src="js/main.js"></script>
 </body>
