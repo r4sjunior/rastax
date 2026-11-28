@@ -7,6 +7,7 @@ const { R, G } = PHYS;
 const H = PHYS.HEIGHT;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const modelHeight = new WeakMap();
 export function angDiff(a, b) { return ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; }
 
 export class Player {
@@ -19,8 +20,15 @@ export class Player {
 
     const model = gltf.scene;
     this.model = model;
-    const box = new THREE.Box3().setFromObject(model);
-    const h = (box.max.y - box.min.y) || 0.977;
+    if (model.parent) model.parent.remove(model);
+    // a altura é medida uma vez por modelo (ao trocar de personagem o glTF é reaproveitado já escalado)
+    let h = modelHeight.get(gltf);
+    if (h === undefined) {
+      model.scale.setScalar(1); model.position.set(0, 0, 0); model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      h = (box.max.y - box.min.y) || 0.977;
+      modelHeight.set(gltf, h);
+    }
     this.scale = H / h;
     model.scale.setScalar(this.scale);
     this.visual.add(model);
@@ -54,9 +62,11 @@ export class Player {
     this.runPhase = 0;
   }
 
-  // ---------- animações (ME003: skin rasta + clipes VoxEdit retargetados) ----------
+  // ---------- animações ----------
+  // RASTA 01 (ME003): skin Tripo/Mixamo + clipes VoxEdit retargetados + 'tripo_climb' com root motion.
+  // RASTA 02–09: avatares VoxEdit nativos (quadril 'Hip'), mesmos nomes de clipes, sem 'tripo_climb'.
   buildClips(anims) {
-    const isHips = (t) => /Hips.position$/.test(t.name);
+    const isHips = (t) => /Hips?\.position$/.test(t.name);
     const mk = (t, times, values) => new t.constructor(t.name, times, values);
     const get = (...names) => { for (const n of names) { const c = anims.find((a) => a.name === n); if (c) return c; } return null; };
     // versão "no lugar": tira o deslocamento horizontal do quadril
@@ -68,17 +78,37 @@ export class Player {
 
     // escalada alta: clipe do Tripo, cujo quadril vira root motion do corpo físico
     const climb = get('tripo_climb', 'climb.001');
-    const ht = climb.tracks.find(isHips);
-    this.climbInterp = mk(ht, ht.times.slice(), ht.values.slice()).createInterpolant();
-    const n = ht.values.length;
-    this.h0 = new THREE.Vector3().fromArray(ht.values, 0);
-    this.climbD = new THREE.Vector3().fromArray(ht.values, n - 3).sub(this.h0);
-    const climbIP = new THREE.AnimationClip('climbIP', climb.duration, climb.tracks.map((t) => {
-      const v = t.values.slice();
-      if (isHips(t)) for (let i = 0; i < v.length; i += 3) { v[i] = this.h0.x; v[i + 1] = this.h0.y; v[i + 2] = this.h0.z; }
-      return mk(t, t.times.slice(), v);
-    }));
-    this.climbDur = climb.duration;
+    const ht = climb && climb.tracks.find(isHips);
+    let climbClip;
+    if (ht) {
+      this.climbInterp = mk(ht, ht.times.slice(), ht.values.slice()).createInterpolant();
+      const n = ht.values.length;
+      this.h0 = new THREE.Vector3().fromArray(ht.values, 0);
+      this.climbD = new THREE.Vector3().fromArray(ht.values, n - 3).sub(this.h0);
+      climbClip = new THREE.AnimationClip('climbIP', climb.duration, climb.tracks.map((t) => {
+        const v = t.values.slice();
+        if (isHips(t)) for (let i = 0; i < v.length; i += 3) { v[i] = this.h0.x; v[i + 1] = this.h0.y; v[i + 2] = this.h0.z; }
+        return mk(t, t.times.slice(), v);
+      }));
+      this.climbDur = climb.duration;
+      this.climbLoop = false;
+    } else {
+      // sem root motion: curva sintética (sobe ~1,6 m e avança ~1,25 m), com o clipe de escalada em loop
+      // e o 'mantle' no fim para passar a borda. Unidades do modelo, como no caso do Tripo.
+      const NH = 1.6 / this.scale, NF = 1.25 / this.scale, D = 3.2;
+      const out = [0, 0, 0];
+      this.h0 = new THREE.Vector3();
+      this.climbD = new THREE.Vector3(0, NH, NF);
+      this.climbDur = D;
+      this.climbInterp = { evaluate: (t) => {
+        const u = clamp(t / D, 0, 1);
+        out[1] = NH * (1 - Math.pow(1 - smooth(0, 0.75, u), 2));
+        out[2] = NF * smooth(0.55, 1, u);
+        return out;
+      } };
+      climbClip = inPlace(get('climb', 'mantle', 'idle'), 'climbLoop');
+      this.climbLoop = true;
+    }
 
     const C = {
       idle: inPlace(get('idle'), 'idle'),
@@ -92,7 +122,7 @@ export class Player {
       ffall: inPlace(get('jumpFwdFall', 'jumpFall'), 'ffall', true),
       land: inPlace(get('land'), 'land'),
       mantle: inPlace(get('mantle', 'edgeRecover'), 'mantle'),
-      climb: climbIP,
+      climb: climbClip,
       vibe: inPlace(get('vibe', 'idle'), 'vibe'),
       victory: inPlace(get('victory', 'cheer', 'idle'), 'victory'),
     };
@@ -104,7 +134,7 @@ export class Player {
       a.play(); a.setEffectiveWeight(0);
       this.actions[k] = a; this.w[k] = 0; this.dur[k] = clip.duration;
     }
-    for (const k of ['rise', 'frise', 'land', 'mantle', 'climb']) {
+    for (const k of ['rise', 'frise', 'land', 'mantle', ...(this.climbLoop ? [] : ['climb'])]) {
       this.actions[k].setLoop(THREE.LoopOnce, 1);
       this.actions[k].clampWhenFinished = true;
     }
@@ -368,7 +398,12 @@ export class Player {
     const tw = {};
     for (const k in A) tw[k] = 0;
     let target;
-    if (this.state === 'climb') { target = this.climb.kind; tw[target] = 1; }
+    if (this.state === 'climb') {
+      target = this.climb.kind;
+      // avatares VoxEdit: escalada em loop e, no último trecho, o mantle por cima da borda
+      if (target === 'climb' && this.climbLoop && this.climb.t / this.climbDur > 0.62) target = 'mantle';
+      tw[target] = 1;
+    }
     else if (!this.ground && this.airTime > 0.08) {
       const fwd = this.hs > 2.5 ? 'f' : '';
       target = this.vel.y > 2.5 ? fwd + 'rise' : this.vel.y < -3 ? fwd + 'fall' : fwd + 'hover';
@@ -398,7 +433,13 @@ export class Player {
     const ph = (A.run.time % this.dur.run) / this.dur.run;
     A.sprint.time = ph * this.dur.sprint;
     A.sprint.timeScale = 0;
-    if (this.climb) A[this.climb.kind].time = Math.min(this.climb.t, this.climb.dur - 1e-3);
+    if (this.climb) {
+      const c = this.climb;
+      if (c.kind === 'climb' && this.climbLoop) {
+        A.climb.time = ((c.t / c.ts) * 1.2) % this.dur.climb;
+        A.mantle.time = smooth(0.62, 1, c.t / this.climbDur) * (this.dur.mantle - 1e-3);
+      } else A[c.kind].time = Math.min(c.t, c.dur - 1e-3);
+    }
 
     const prev = A.run.time % this.runDur;
     this.mixer.update(dt);

@@ -7,3 +7,4 @@
 *.jpg binary
 # scripts do Windows precisam de CRLF
 *.bat text eol=crlf
+*.vox binary

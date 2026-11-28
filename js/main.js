@@ -84,6 +84,28 @@ const ray = new THREE.Raycaster();
 let best = null;
 try { best = JSON.parse(localStorage.getItem('rastax.best') || 'null'); } catch { best = null; }
 
+// ---------- personagens ----------
+// RASTA 01 é a skin original (ME003); 02–09 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
+const CHARS = [{ id: 'rasta01', name: 'RASTA 01', url: 'assets/rasta.glb' }];
+for (let n = 2; n <= 9; n++) CHARS.push({ id: `rasta0${n}`, name: `RASTA 0${n}`, url: `Personagens/RASTA0${n}/RASTA0${n}.glb` });
+let charIdx = 0;
+{
+  let saved = params.get('char');
+  if (!saved) { try { saved = localStorage.getItem('rastax.char'); } catch { saved = null; } }
+  const i = CHARS.findIndex((c) => c.id === saved);
+  if (i >= 0) charIdx = i;
+}
+const gltfCache = new Map();
+const loader = new GLTFLoader();
+function loadChar(c, onProgress) {
+  if (!gltfCache.has(c.url)) {
+    const p = loader.loadAsync(c.url, onProgress);
+    p.catch(() => gltfCache.delete(c.url));
+    gltfCache.set(c.url, p);
+  }
+  return gltfCache.get(c.url);
+}
+
 function setLoading(p, txt) {
   $('loadbar').style.width = `${Math.round(p * 100)}%`;
   if (txt) $('loadtxt').textContent = txt;
@@ -110,11 +132,15 @@ async function boot() {
   fx = new FX(scene, T);
   $('cpTotal').textContent = level.checkpoints.length;
   $('seedTotal').textContent = level.seeds.length;
-  const gltf = await new GLTFLoader().loadAsync('assets/rasta.glb', (e) => {
-    if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…');
-  });
+  const prog = (e) => { if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…'); };
+  let gltf;
+  try { gltf = await loadChar(CHARS[charIdx], prog); } catch (err) {
+    console.warn('personagem falhou, voltando ao RASTA 01', err);
+    charIdx = 0; gltf = await loadChar(CHARS[0], prog);
+  }
   player = new Player(gltf, scene);
   player.emote = 'vibe';
+  drawCharPicker();
   resetRun();
   setLoading(1, 'Pronto!');
   renderer.compile(scene, camera);
@@ -123,7 +149,60 @@ async function boot() {
   state = 'title';
   $('title').classList.add('show');
   if (params.has('auto')) startGame();
-  window.__rastax = { player, level, cam, get state() { return state; }, teleport, startGame, input };
+  window.__rastax = { get player() { return player; }, level, selectChar, cam, get state() { return state; }, teleport, startGame, input };
+}
+
+// ---------- seleção de personagem (tela inicial) ----------
+let charBusy = false, charWant = -1;
+function drawCharPicker(loading = false) {
+  $('chName').textContent = CHARS[charIdx].name;
+  $('chNum').textContent = `${charIdx + 1}/${CHARS.length}`;
+  $('charPick').classList.toggle('busy', loading);
+}
+async function selectChar(i) {
+  if (state !== 'title') return;
+  i = (i + CHARS.length) % CHARS.length;
+  // trocas rápidas enquanto um modelo baixa: guarda só a última escolha
+  if (charBusy) { charWant = i; charIdx = i; drawCharPicker(true); return; }
+  charIdx = i; charBusy = true; charWant = -1;
+  drawCharPicker(true);
+  const c = CHARS[i];
+  try {
+    const gltf = await loadChar(c);
+    if (charWant < 0 && state === 'title') swapPlayer(gltf);
+    try { localStorage.setItem('rastax.char', c.id); } catch { /* sem storage */ }
+  } catch (err) {
+    console.error(err);
+    toast(`Não deu para carregar <b>${c.name}</b>`, 2.4);
+  }
+  charBusy = false;
+  if (charWant >= 0) { const w = charWant; charWant = -1; selectChar(w); return; }
+  drawCharPicker(false);
+  // já baixa os vizinhos para a próxima troca ser instantânea
+  loadChar(CHARS[(i + 1) % CHARS.length]).catch(() => {});
+  loadChar(CHARS[(i - 1 + CHARS.length) % CHARS.length]).catch(() => {});
+}
+function swapPlayer(gltf) {
+  const old = player;
+  if (old.model === gltf.scene) return;
+  old.mixer.stopAllAction();
+  old.mixer.uncacheRoot(old.model);
+  scene.remove(old.root);
+  player = new Player(gltf, scene);
+  player.reset(old.pos, old.yaw);
+  player.emote = old.emote;
+  renderer.compile(scene, camera);
+  fx.burst(player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), new THREE.Color().setHSL(Math.random() * 0.35, 1, 0.6).multiplyScalar(3), 26, 4);
+  audio.click();
+}
+function backToTitle() {
+  audio.click();
+  $('finish').classList.remove('show');
+  resetRun();
+  player.emote = 'vibe';
+  state = 'title';
+  $('title').classList.add('show');
+  if (best) $('bestLine').textContent = `Seu recorde: ${fmt(best.time)} · rank ${best.rank}`;
 }
 
 function resetRun() {
@@ -328,7 +407,7 @@ function toggleMute() {
   $('btnMute').textContent = audio.muted ? '🔇' : '🔊';
 }
 
-let last = performance.now();
+let last = performance.now(), pickDir = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 1 / 20);
@@ -340,6 +419,10 @@ renderer.setAnimationLoop(() => {
   else {
     const inp = input.poll();
     if (state === 'pause' && inp.pause) setPause(false);
+    // setas, A/D ou direcional do controle trocam o personagem na tela inicial
+    const dir = state === 'title' && Math.abs(inp.x) > 0.6 ? Math.sign(inp.x) : 0;
+    if (dir && dir !== pickDir && !uiBusyNow()) selectChar(charIdx + dir);
+    pickDir = dir;
     level.update(dt, gameTime);
     if (state === 'title' || state === 'finish') player.update(dt, { x: 0, y: 0, jump: false, jumpPressed: false, sprint: false }, cam.yaw, level.boxes);
     player.ev.length = 0;
@@ -402,10 +485,14 @@ $('btnRank2').addEventListener('click', openRank);
 $('btnRankClose').addEventListener('click', () => { audio.click(); $('rankPanel').classList.remove('show'); });
 $('btnLogin').addEventListener('click', () => { audio.click(); Rank.signIn(); });
 $('btnUser').addEventListener('click', () => Rank.openProfile());
+const uiBusyNow = () => $('rankPanel').classList.contains('show') || !!document.querySelector('.cl-modalBackdrop');
 const uiBusy = (e) => $('rankPanel').classList.contains('show') || e.target.closest?.('input, textarea, [contenteditable], .cl-rootBox, .cl-modalBackdrop') || document.querySelector('.cl-modalBackdrop');
 
 // ---------- UI ----------
 $('btnPlay').addEventListener('click', () => { audio.click(); startGame(); });
+$('chPrev').addEventListener('click', () => selectChar(charIdx - 1));
+$('chNext').addEventListener('click', () => selectChar(charIdx + 1));
+$('btnChar').addEventListener('click', backToTitle);
 $('btnResume').addEventListener('click', () => setPause(false));
 $('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
 $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
