@@ -36,11 +36,19 @@ canvas#c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: bloc
 #loadtxt { font-size: 14px; letter-spacing: .08em; opacity: .8; }
 
 /* ---------- seleção de personagem ---------- */
-.charpick { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 auto 18px; max-width: 360px; }
+.charpick { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 auto 12px; max-width: 400px; }
 .charpick .arrow { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: var(--paper); font-size: 18px; cursor: pointer; box-shadow: inset 0 0 0 2px rgba(255,255,255,.25); transition: transform .1s, background .15s; }
 .charpick .arrow:hover { background: var(--gold); color: var(--ink); }
 .charpick .arrow:active { transform: scale(.92); }
-.chinfo { flex: 1; min-width: 0; background: rgba(20,8,18,.55); border-radius: 14px; padding: 8px 12px; border-left: 5px solid var(--green); border-right: 5px solid var(--red); }
+.chinfo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; background: rgba(20,8,18,.7); border-radius: 14px; padding: 6px 14px 6px 6px; border-left: 5px solid var(--green); border-right: 5px solid var(--red); }
+.chportrait { flex: none; width: 64px; height: 80px; border-radius: 10px; object-fit: cover; background: radial-gradient(circle at 50% 35%, rgba(255,198,26,.35), rgba(255,255,255,.05) 70%); box-shadow: inset 0 0 0 2px rgba(255,198,26,.6); }
+.chtext { flex: 1; min-width: 0; text-align: center; }
+.chthumbs { display: flex; gap: 6px; justify-content: center; margin: 0 auto 20px; padding: 6px 4px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.chthumbs::-webkit-scrollbar { display: none; }
+.chthumb { flex: none; width: 50px; height: 62px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; cursor: pointer; background: rgba(255,255,255,.08); color: var(--paper); font: 13px var(--display); box-shadow: inset 0 0 0 2px rgba(255,255,255,.18); opacity: .7; transition: transform .12s, box-shadow .12s, opacity .12s; }
+.chthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chthumb:hover { opacity: 1; transform: translateY(-2px); }
+.chthumb.on { opacity: 1; background: rgba(255,198,26,.22); box-shadow: inset 0 0 0 3px var(--gold), 0 0 18px rgba(255,198,26,.6); transform: translateY(-3px) scale(1.1); }
 .chlabel { font-size: 11px; letter-spacing: .14em; opacity: .75; }
 .chlabel span { color: var(--gold); margin-left: 4px; }
 .chname { font-family: var(--display); font-size: 26px; letter-spacing: .05em; }
@@ -51,7 +59,7 @@ canvas#c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: bloc
 .panel-wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity .4s; z-index: 20; padding: 16px; }
 .panel-wrap.show { opacity: 1; pointer-events: auto; }
 #title { background: linear-gradient(90deg, rgba(20,8,18,.82) 0%, rgba(20,8,18,.35) 45%, rgba(20,8,18,0) 70%); justify-content: flex-start; padding-left: max(16px, 7vw); }
-.title-inner { max-width: 520px; text-align: center; }
+.title-inner { max-width: 520px; width: 100%; min-width: 0; text-align: center; }
 .tag { font-family: var(--display); font-size: clamp(12px, 2vw, 16px); letter-spacing: .18em; margin: 10px 0 26px; color: var(--gold); }
 .btn { font-family: var(--display); font-size: 20px; letter-spacing: .08em; color: var(--ink); background: var(--gold); border: 0; border-radius: 14px; padding: 14px 34px; cursor: pointer; box-shadow: 0 6px 0 #a8730a, 0 12px 24px rgba(0,0,0,.4); transition: transform .1s, box-shadow .1s; margin: 6px; }
 .btn:hover { transform: translateY(-2px); }
@@ -134,3 +142,5 @@ body.touch.playing #touch { display: block; }
 .board .rk.rS { color: var(--gold); } .board .rk.rA { color: #4fe08a; } .board .rk.rB { color: #8ec5ff; } .board .rk.rC { color: #e8a0a0; }
 .board .tm { font-family: var(--display); font-variant-numeric: tabular-nums; font-size: 16px; }
 .cl-rootBox, .cl-modalBackdrop { user-select: text; -webkit-user-select: text; touch-action: auto; }
+.chname, .chlabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .chname { font-size: 20px; } .chlabel { font-size: 10px; letter-spacing: .08em; } .chportrait { width: 52px; height: 66px; } }

@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures } from './textures.js';
 import { createSky } from './sky.js';
 import { buildLevel, BASE } from './level.js';
@@ -85,9 +86,9 @@ let best = null;
 try { best = JSON.parse(localStorage.getItem('rastax.best') || 'null'); } catch { best = null; }
 
 // ---------- personagens ----------
-// RASTA 01 é a skin original (ME003); 02–09 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
+// RASTA 01 é a skin original (ME003); 02–08 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
 const CHARS = [{ id: 'rasta01', name: 'RASTA 01', url: 'assets/rasta.glb' }];
-for (let n = 2; n <= 9; n++) CHARS.push({ id: `rasta0${n}`, name: `RASTA 0${n}`, url: `Personagens/RASTA0${n}/RASTA0${n}.glb` });
+for (let n = 2; n <= 8; n++) CHARS.push({ id: `rasta0${n}`, name: `RASTA 0${n}`, url: `Personagens/RASTA0${n}/RASTA0${n}.glb` });
 let charIdx = 0;
 {
   let saved = params.get('char');
@@ -140,6 +141,7 @@ async function boot() {
   }
   player = new Player(gltf, scene);
   player.emote = 'vibe';
+  buildCharThumbs();
   drawCharPicker();
   resetRun();
   setLoading(1, 'Pronto!');
@@ -149,13 +151,81 @@ async function boot() {
   state = 'title';
   $('title').classList.add('show');
   if (params.has('auto')) startGame();
+  preloadAllChars();
   window.__rastax = { get player() { return player; }, level, selectChar, cam, get state() { return state; }, teleport, startGame, input };
 }
 
 // ---------- seleção de personagem (tela inicial) ----------
 let charBusy = false, charWant = -1;
+// miniaturas: cada personagem é renderizado uma vez (busto, de frente) num renderer pequeno à parte
+let thumbR = null, thumbScene, thumbCam;
+const thumbs = [];
+function makeThumb(gltf) {
+  if (!thumbR) {
+    thumbR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    thumbR.setPixelRatio(1); thumbR.setSize(128, 160);
+    thumbR.toneMapping = THREE.ACESFilmicToneMapping;
+    thumbScene = new THREE.Scene();
+    thumbScene.add(new THREE.HemisphereLight(0xffe6cc, 0x4a2a3a, 1.5));
+    const key = new THREE.DirectionalLight(0xffc596, 2.6); key.position.set(1.6, 2.6, 4);
+    const back = new THREE.DirectionalLight(0x8fb0ff, 1.4); back.position.set(-2, 2, -3);
+    thumbScene.add(key, back);
+    thumbCam = new THREE.PerspectiveCamera(30, 128 / 160, 0.1, 50);
+  }
+  const m = cloneSkinned(gltf.scene);
+  m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1);
+  const idle = gltf.animations.find((a) => a.name === 'idle');
+  const mixer = new THREE.AnimationMixer(m);
+  if (idle) { mixer.clipAction(idle).play(); mixer.update(0.3); }
+  m.updateMatrixWorld(true);
+  m.traverse((o) => { if (o.isSkinnedMesh) o.boundingBox = null; });
+  const box = new THREE.Box3().setFromObject(m);
+  const s = 1.8 / ((box.max.y - box.min.y) || 1);
+  m.scale.setScalar(s);
+  m.position.set(-(box.min.x + box.max.x) / 2 * s, -box.min.y * s, -(box.min.z + box.max.z) / 2 * s);
+  thumbScene.add(m);
+  thumbCam.position.set(0, 1.32, 2.5);
+  thumbCam.lookAt(0, 1.2, 0);
+  thumbR.render(thumbScene, thumbCam);
+  const url = thumbR.domElement.toDataURL('image/png');
+  thumbScene.remove(m);
+  mixer.stopAllAction();
+  return url;
+}
+function setThumb(i, gltf) {
+  if (thumbs[i]) return;
+  try { thumbs[i] = makeThumb(gltf); } catch (err) { console.warn('miniatura falhou', err); return; }
+  const b = $('chThumbs').children[i];
+  if (b) { b.textContent = ''; const img = new Image(); img.src = thumbs[i]; img.alt = CHARS[i].name; b.appendChild(img); }
+  if (i === charIdx) drawCharPicker($('charPick').classList.contains('busy'));
+}
+function buildCharThumbs() {
+  const wrap = $('chThumbs');
+  wrap.textContent = '';
+  CHARS.forEach((c, i) => {
+    const b = document.createElement('button');
+    b.className = 'chthumb';
+    b.title = c.name;
+    b.setAttribute('aria-label', c.name);
+    b.textContent = String(i + 1).padStart(2, '0');
+    b.addEventListener('click', () => selectChar(i));
+    wrap.appendChild(b);
+  });
+}
+// baixa os outros personagens em segundo plano, um por vez, só para gerar as miniaturas
+async function preloadAllChars() {
+  for (let k = 0; k < CHARS.length; k++) {
+    const i = (charIdx + k) % CHARS.length;
+    try { setThumb(i, await loadChar(CHARS[i])); } catch { /* tenta de novo ao selecionar */ }
+  }
+}
 function drawCharPicker(loading = false) {
   $('chName').textContent = CHARS[charIdx].name;
+  const thumbsEl = $('chThumbs').children;
+  for (let i = 0; i < thumbsEl.length; i++) thumbsEl[i].classList.toggle('on', i === charIdx);
+  thumbsEl[charIdx]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  const pt = $('chPortrait');
+  if (thumbs[charIdx]) { pt.src = thumbs[charIdx]; pt.hidden = false; } else pt.hidden = true;
   $('chNum').textContent = `${charIdx + 1}/${CHARS.length}`;
   $('charPick').classList.toggle('busy', loading);
 }
@@ -169,6 +239,7 @@ async function selectChar(i) {
   const c = CHARS[i];
   try {
     const gltf = await loadChar(c);
+    setThumb(i, gltf);
     if (charWant < 0 && state === 'title') swapPlayer(gltf);
     try { localStorage.setItem('rastax.char', c.id); } catch { /* sem storage */ }
   } catch (err) {
@@ -295,6 +366,7 @@ function updateHUD() {
 
 // ---------- câmera ----------
 const tmpV = new THREE.Vector3(), off = new THREE.Vector3();
+let viewShift = 0;
 function updateCamera(dt) {
   const lk = input.consumeLook();
   if (state === 'play') { cam.yaw -= lk.x; cam.pitch = clamp(cam.pitch + lk.y, -0.5, 1.05); }
@@ -304,7 +376,9 @@ function updateCamera(dt) {
     const d = angDiff(cam.yaw, player.yaw);
     if (Math.abs(d) < 1.9) cam.yaw += d * (1 - Math.exp(-dt * 1.3 * Math.min(hs / 6, 1.4)));
   }
-  if (state === 'title' || state === 'finish') { cam.yaw += dt * 0.18; }
+  // na escolha do personagem a câmera fica de frente para ele, balançando de leve
+  if (state === 'title') cam.yaw += angDiff(cam.yaw, player.yaw + Math.sin(worldTime * 0.45) * 0.4) * (1 - Math.exp(-dt * 3));
+  else if (state === 'finish') cam.yaw += dt * 0.18;
 
   const tp = player.root.position;
   cam.target.x = damp(cam.target.x, tp.x, 16, dt);
@@ -315,7 +389,7 @@ function updateCamera(dt) {
   const cp = Math.cos(pitch);
   const sign = state === 'title' || state === 'finish' ? -1 : 1; // no título a câmera olha o rosto
   off.set(-Math.sin(cam.yaw) * cp * sign, Math.sin(pitch), -Math.cos(cam.yaw) * cp * sign);
-  let dist = (state === 'title' ? 4.2 : state === 'finish' ? 6.8 : cam.dist) + clamp(hs - PHYS.RUN, 0, 4) * 0.25;
+  let dist = (state === 'title' ? 3.5 : state === 'finish' ? 6.8 : cam.dist) + clamp(hs - PHYS.RUN, 0, 4) * 0.25;
   ray.set(cam.target, off); ray.far = dist + 0.4;
   const hit = ray.intersectObjects(level.solids, false)[0];
   if (hit) dist = Math.max(0.7, hit.distance - 0.35);
@@ -327,8 +401,13 @@ function updateCamera(dt) {
     camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s; camera.position.z += (Math.random() - 0.5) * s;
   }
   tmpV.copy(cam.target);
-  if (state === 'title') tmpV.y -= 0.3;
+  if (state === 'title') tmpV.y -= 0.35;
   camera.lookAt(tmpV);
+  // tela larga: empurra o personagem para a direita, longe do painel da esquerda
+  const shiftT = state === 'title' && innerWidth > 760 ? 0.17 : 0;
+  viewShift = damp(viewShift, shiftT, 5, dt);
+  if (viewShift > 0.002) camera.setViewOffset(innerWidth, innerHeight, -innerWidth * viewShift, 0, innerWidth, innerHeight);
+  else if (camera.view && camera.view.enabled) camera.clearViewOffset();
   const fov = 62 + clamp((hs - PHYS.RUN) / 3, 0, 1) * 9 + (player.airTime > 0.3 ? 2 : 0);
   cam.fov = damp(cam.fov, fov, 4, dt);
   if (Math.abs(camera.fov - cam.fov) > 0.01) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
