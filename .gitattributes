@@ -1,0 +1,9 @@
+# binários: nunca converter fim de linha
+*.glb binary
+*.vxm binary
+*.vxr binary
+*.vxa binary
+*.png binary
+*.jpg binary
+# scripts do Windows precisam de CRLF
+*.bat text eol=crlf
