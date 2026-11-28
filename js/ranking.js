@@ -44,9 +44,16 @@ export function initRanking() {
     const fapi = pk && frontendApiFrom(pk);
     if (!fapi) return { online: true, auth: false };
     try {
-      await loadScript(`https://${fapi}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`, pk);
+      // clerk-js v6 não traz mais as telas de login: a UI vem do pacote @clerk/ui (window.__internal_ClerkUICtor)
+      await Promise.all([
+        loadScript(`https://${fapi}/npm/@clerk/ui@1/dist/ui.browser.js`, pk),
+        loadScript(`https://${fapi}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`, pk),
+      ]);
       clerk = window.Clerk;
-      await clerk.load({ appearance: { variables: { colorPrimary: '#ffc61a', colorText: '#1a1020' } } });
+      await clerk.load({
+        ui: { ClerkUI: window.__internal_ClerkUICtor },
+        appearance: { variables: { colorPrimary: '#ffc61a', colorText: '#1a1020' } },
+      });
       clerk.addListener(() => { emit(); flushPending(); });
       flushPending();
       emit();
@@ -64,7 +71,13 @@ export const currentUser = () => clerk?.user || null;
 export const authAvailable = () => !!clerk;
 export const topCache = () => lastTop;
 
-export function signIn() { clerk?.openSignIn({}); }
+export function signIn() {
+  if (!clerk) return;
+  try { clerk.openSignIn({}); } catch (e) {
+    console.warn('[ranking] modal indisponível, indo para a página de login', e);
+    clerk.redirectToSignIn({ signInForceRedirectUrl: location.href, signUpForceRedirectUrl: location.href });
+  }
+}
 export function signOut() { clerk?.signOut(); }
 export function openProfile() { clerk?.openUserProfile(); }
 

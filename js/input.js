@@ -16,6 +16,8 @@ export class Input {
     this.enabled = false;
 
     addEventListener('keydown', (e) => {
+      // não interferir quando o jogador digita em campos (ex.: login do Clerk)
+      if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
