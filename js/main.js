@@ -11,6 +11,7 @@ import { Player, PHYS, angDiff } from './player.js';
 import { Input } from './input.js';
 import { GameAudio } from './audio.js';
 import { FX } from './fx.js';
+import * as Rank from './ranking.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -200,6 +201,7 @@ function finishRun() {
   let rec = false;
   if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem('rastax.best', JSON.stringify(best)); } catch { /* sem storage */ } }
   $('fBest').textContent = rec ? 'NOVO RECORDE!' : `Recorde: ${fmt(best.time)}`;
+  sendRun({ time: runTime, seeds: seedsGot, rank });
   $('hud').classList.remove('show');
   document.body.classList.remove('playing');
   setTimeout(() => $('finish').classList.add('show'), 900);
@@ -351,6 +353,57 @@ renderer.setAnimationLoop(() => {
   composer.render();
 });
 
+// ---------- ranking (Clerk + /api/ranking) ----------
+// só a cidade padrão (seed 7) entra no ranking global
+const rankedLevel = !params.has('seed') || Number(params.get('seed')) === 7;
+function syncAccount() {
+  const u = Rank.currentUser();
+  const auth = Rank.authAvailable();
+  $('btnLogin').hidden = !auth || !!u;
+  $('btnUser').hidden = !u;
+  if (u) {
+    $('userAv').src = u.imageUrl || '';
+    $('userName').textContent = u.username || u.firstName || 'Rasta';
+  }
+  if ($('rankPanel').classList.contains('show')) drawBoard();
+}
+function drawBoard() {
+  Rank.renderBoard($('rankList'), fmt);
+  const u = Rank.currentUser();
+  $('rankHint').textContent = !Rank.authAvailable() ? 'Ranking offline.' : u ? '' : 'Entre com sua conta para aparecer no ranking.';
+}
+function openRank() {
+  audio.click();
+  $('rankPanel').classList.add('show');
+  drawBoard();
+  Rank.refreshTop().then(drawBoard);
+}
+function showSubmit(res) {
+  const el = $('fSubmit');
+  if (!res) { el.textContent = ''; return; }
+  if (res.status === 'saved') {
+    el.innerHTML = res.improved ? `Ranking global: <b>#${res.position}</b> 🏆` : `Seu melhor no ranking: ${fmt(res.best)} (#${res.position})`;
+  } else if (res.status === 'pending') {
+    el.innerHTML = 'Entre para salvar este tempo no TOP 10.<br><button id="btnLoginSave" class="btn sm">ENTRAR E SALVAR</button>';
+    $('btnLoginSave').addEventListener('click', () => Rank.signIn());
+  } else if (res.status === 'error') el.textContent = res.error;
+  else el.textContent = '';
+}
+async function sendRun(run) {
+  showSubmit(null);
+  if (!rankedLevel) { $('fSubmit').textContent = 'Cidade personalizada: fora do ranking.'; return; }
+  $('fSubmit').textContent = 'Enviando para o ranking…';
+  showSubmit(await Rank.submitRun(run));
+}
+Rank.onRankingChange((res) => { syncAccount(); if (res && res.status) showSubmit(res); });
+Rank.initRanking().then(syncAccount);
+$('btnRank').addEventListener('click', openRank);
+$('btnRank2').addEventListener('click', openRank);
+$('btnRankClose').addEventListener('click', () => { audio.click(); $('rankPanel').classList.remove('show'); });
+$('btnLogin').addEventListener('click', () => { audio.click(); Rank.signIn(); });
+$('btnUser').addEventListener('click', () => Rank.openProfile());
+const uiBusy = (e) => $('rankPanel').classList.contains('show') || e.target.closest?.('input, textarea, [contenteditable], .cl-rootBox, .cl-modalBackdrop') || document.querySelector('.cl-modalBackdrop');
+
 // ---------- UI ----------
 $('btnPlay').addEventListener('click', () => { audio.click(); startGame(); });
 $('btnResume').addEventListener('click', () => setPause(false));
@@ -359,6 +412,7 @@ $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
 $('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(); toggleMute(); });
 $('btnPauseT').addEventListener('click', () => setPause(true));
 addEventListener('keydown', (e) => {
+  if (uiBusy(e)) { if (e.code === 'Escape') $('rankPanel').classList.remove('show'); return; }
   if (state === 'title' && (e.code === 'Enter' || e.code === 'Space')) startGame();
   else if (state === 'finish' && e.code === 'Enter' && $('finish').classList.contains('show')) startGame();
 });

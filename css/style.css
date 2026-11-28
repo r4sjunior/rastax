@@ -98,3 +98,27 @@ body.touch.playing #touch { display: block; }
   #timer { font-size: 26px; }
   .panel { padding: 24px 18px; }
 }
+
+/* ---------- conta + ranking ---------- */
+.acct { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.btn.sm { font-size: 14px; padding: 9px 18px; border-radius: 11px; }
+.user { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); color: var(--paper); border-radius: 30px; padding: 5px 14px 5px 5px; font: 600 14px var(--text); cursor: pointer; margin: 6px; }
+.user img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+[hidden] { display: none !important; }
+.submit { margin: 4px 0 10px; font-size: 14px; min-height: 18px; color: #ffe2a8; }
+.submit .btn { margin-top: 8px; }
+#rankPanel { z-index: 30; background: rgba(14,6,12,.55); }
+.rankbox { width: min(460px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.board { list-style: none; margin: 0 0 8px; padding: 0; text-align: left; }
+.board li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; }
+.board li:nth-child(odd) { background: rgba(255,255,255,.05); }
+.board li.me { background: rgba(255,198,26,.18); box-shadow: inset 0 0 0 1px rgba(255,198,26,.5); }
+.board li.empty { justify-content: center; opacity: .75; background: none; }
+.board .pos { font-family: var(--display); width: 26px; text-align: center; font-size: 18px; opacity: .85; }
+.board .p1 { color: var(--gold); } .board .p2 { color: #d8dde6; } .board .p3 { color: #e09a5a; }
+.board img, .board .noav { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; background: conic-gradient(var(--green) 0 120deg, var(--gold) 0 240deg, var(--red) 0); }
+.board .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.board .rk { font-family: var(--display); font-size: 13px; }
+.board .rk.rS { color: var(--gold); } .board .rk.rA { color: #4fe08a; } .board .rk.rB { color: #8ec5ff; } .board .rk.rC { color: #e8a0a0; }
+.board .tm { font-family: var(--display); font-variant-numeric: tabular-nums; font-size: 16px; }
+.cl-rootBox, .cl-modalBackdrop { user-select: text; -webkit-user-select: text; touch-action: auto; }
