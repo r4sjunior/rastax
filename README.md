@@ -23,3 +23,7 @@ Sem build: HTML + JS puro, three@0.170.0 via CDN.
 - Backend: `api/ranking.js` (Vercel Function) — valida o token do Clerk, guarda o melhor tempo de cada jogador num ZSET do **Upstash Redis**. Cidades avulsas (`?seed=N`) ficam fora do ranking.
 - Variáveis: `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (ou `CLERK_PUBLISHABLE_KEY`), `KV_REST_API_URL`, `KV_REST_API_TOKEN` — criadas automaticamente pelas integrações do Vercel Marketplace.
 - Local com API: `vercel env pull` e `vercel dev`. O `tools/serve.mjs` serve só o estático (ranking aparece como offline).
+
+## Versão Roblox
+
+Port completo para o Roblox Studio em [`roblox/`](roblox/README.md): as mesmas 20 fases, parkour com escalada, sementes, checkpoints, ranking TOP 10 (DataStore) e salas online de até 5 jogadores.
