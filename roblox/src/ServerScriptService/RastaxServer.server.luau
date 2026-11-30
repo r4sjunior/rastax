@@ -25,6 +25,7 @@ local ProgressEvent = remote("RemoteEvent", "Progress")  -- cliente → servidor
 local RunFn = remote("RemoteFunction", "Run")            -- "start" | "finish" (solo e online)
 local TopFn = remote("RemoteFunction", "Top")            -- fase → TOP 10
 local ProfileFn = remote("RemoteFunction", "Profile")    -- recordes do jogador
+local CharFn = remote("RemoteFunction", "Char")          -- id do personagem → troca e salva
 remotes.Parent = ReplicatedStorage
 
 -- ---------- jogadores não colidem entre si ----------
@@ -71,7 +72,7 @@ local function saveProfile(userId)
 	local data = profiles[userId]
 	if not (data and profileStore and data.dirty) then return end
 	data.dirty = nil
-	pcall(function() profileStore:SetAsync("u" .. userId, { best = data.best }) end)
+	pcall(function() profileStore:SetAsync("u" .. userId, { best = data.best, char = data.char }) end)
 end
 
 local names = {}
@@ -344,14 +345,81 @@ ProfileFn.OnServerInvoke = function(plr)
 	local prof = profiles[plr.UserId]
 	local tries = 0
 	while not prof and tries < 50 do task.wait(0.1); tries += 1; prof = profiles[plr.UserId] end
-	return prof and prof.best or {}
+	return prof and prof.best or {}, prof and prof.char or Config.DEFAULT_CHAR
+end
+
+-- ---------- personagens (RASTA 01–08 ou o avatar do jogador) ----------
+Players.CharacterAutoLoads = false
+local Chars = ReplicatedStorage:WaitForChild("RastaxChars")
+local validChar = {}
+for _, c in Config.CHARS do
+	if c.id == "AVATAR" or Chars:FindFirstChild(c.id) then validChar[c.id] = true end
+end
+local function charOf(plr)
+	local prof = profiles[plr.UserId]
+	local id = prof and prof.char
+	if id and validChar[id] then return id end
+	return validChar[Config.DEFAULT_CHAR] and Config.DEFAULT_CHAR or "AVATAR"
+end
+
+local spawnChar
+local function watchDeath(plr, char)
+	local hum = char:WaitForChild("Humanoid", 10)
+	if not hum then return end
+	hum.Died:Connect(function()
+		task.wait(Players.RespawnTime)
+		if plr.Parent and plr.Character == char then spawnChar(plr) end
+	end)
+end
+
+function spawnChar(plr, at)
+	if not plr.Parent then return end
+	local old = plr.Character
+	at = at or (old and old.Parent and old:GetPivot())
+	local id = charOf(plr)
+	if id == "AVATAR" then
+		plr:LoadCharacter()
+		local c = plr.Character
+		if c and at then c:PivotTo(at) end
+		if c then task.spawn(watchDeath, plr, c) end
+		return
+	end
+	local c = Chars[id]:Clone()
+	c.Name = plr.Name
+	local hum = c:FindFirstChildOfClass("Humanoid")
+	hum.DisplayName = plr.DisplayName
+	Chars.Animate:Clone().Parent = c
+	if not at then
+		local sp = workspace:FindFirstChildOfClass("SpawnLocation")
+		at = sp and sp.CFrame + Vector3.new(0, 4 + hum.HipHeight, 0) or CFrame.new(0, 20, 0)
+	end
+	c:PivotTo(at)
+	plr.Character = c
+	c.Parent = workspace
+	if old and old ~= c then old:Destroy() end
+	pcall(function() c.HumanoidRootPart:SetNetworkOwner(plr) end)
+	task.spawn(watchDeath, plr, c)
+end
+
+CharFn.OnServerInvoke = function(plr, id)
+	if type(id) ~= "string" or not validChar[id] then return { error = "Personagem inválido." } end
+	local prof = profiles[plr.UserId]
+	if prof then
+		prof.char = id
+		prof.dirty = true
+	end
+	spawnChar(plr)
+	return { ok = true, char = id }
 end
 
 -- ---------- entrada e saída ----------
 local function onPlayer(plr)
-	task.spawn(loadProfile, plr)
 	plr.CharacterAdded:Connect(setGroup)
 	if plr.Character then setGroup(plr.Character) end
+	task.spawn(function()
+		loadProfile(plr)
+		spawnChar(plr)
+	end)
 end
 Players.PlayerAdded:Connect(onPlayer)
 for _, p in Players:GetPlayers() do onPlayer(p) end

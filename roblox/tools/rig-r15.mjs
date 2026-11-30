@@ -1,0 +1,228 @@
+// GLB com skin → GLB com 15 malhas no padrão R15 (uma por membro) + JSON com as juntas.
+// Uso: node rig-r15.mjs <entrada.glb> <saida.glb>   (precisa de @gltf-transform/* e pngjs)
+// - aplica a pose de repouso do skin (vértices no mundo)
+// - cada triângulo vai para o membro do osso de maior peso
+// - braços apontando para baixo (o R15 descansa assim), de frente para −Z, pés em y = 0
+// - altura final 5,4 (o importador lê 1 unidade = 1 stud; 1,8 m × 3 studs/m como no jogo web)
+// - cor de vértice vira textura-paleta (o importador do Roblox ignora COLOR_0)
+import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { PNG } from 'pngjs';
+import fs from 'node:fs';
+
+const HEIGHT = 5.4;
+const [src, dst] = process.argv.slice(2);
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+const doc = await io.read(src);
+const root = doc.getRoot();
+
+// ---------- osso → membro R15 e osso → junta ----------
+const PART_RULES = [
+  [/Left_?Hand|LeftHand/i, 'LeftHand'], [/Right_?Hand|RightHand/i, 'RightHand'],
+  [/Left_?Fore_?Arm/i, 'LeftLowerArm'], [/Right_?Fore_?Arm/i, 'RightLowerArm'],
+  [/Left_?Arm$/i, 'LeftUpperArm'], [/Right_?Arm$/i, 'RightUpperArm'],
+  [/Left_?(Foot|Toe)/i, 'LeftFoot'], [/Right_?(Foot|Toe)/i, 'RightFoot'],
+  [/Left_?Leg$/i, 'LeftLowerLeg'], [/Right_?Leg$/i, 'RightLowerLeg'],
+  [/Left_?(Thigh|UpLeg)/i, 'LeftUpperLeg'], [/Right_?(Thigh|UpLeg)/i, 'RightUpperLeg'],
+  [/Head|Neck/i, 'Head'],
+  [/Chest|Belly|Spine1|Spine2|Shoulder/i, 'UpperTorso'],
+  [/.*/, 'LowerTorso'],
+];
+const partOf = (name) => PART_RULES.find(([re]) => re.test(name))[1];
+// junta = posição do osso que começa o membro (Motor6D fica no membro filho)
+const JOINT_BONE = {
+  LowerTorso: /^(mixamorig:)?(Hips?)$/i, UpperTorso: /^(mixamorig:)?(Belly|Spine1)$/i, Head: /^(mixamorig:)?(Neck|Head)$/i,
+  LeftUpperArm: /Left_?Arm$/i, LeftLowerArm: /Left_?Fore_?Arm$/i, LeftHand: /Left_?Hand$/i,
+  RightUpperArm: /Right_?Arm$/i, RightLowerArm: /Right_?Fore_?Arm$/i, RightHand: /Right_?Hand$/i,
+  LeftUpperLeg: /Left_?(Thigh|UpLeg)$/i, LeftLowerLeg: /Left_?Leg$/i, LeftFoot: /Left_?Foot$/i,
+  RightUpperLeg: /Right_?(Thigh|UpLeg)$/i, RightLowerLeg: /Right_?Leg$/i, RightFoot: /Right_?Foot$/i,
+};
+const PARTS = Object.keys(JOINT_BONE);
+
+// ---------- matrizes 4x4 (coluna) ----------
+const mul = (a, b) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+const xf = (m, v, w = 1) => [0, 1, 2].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * w);
+const sub = (a, b) => a.map((v, i) => v - b[i]);
+const add = (a, b) => a.map((v, i) => v + b[i]);
+const norm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// rotação mínima que leva a direção u para v (Rodrigues), como função
+const rotFromTo = (u, v) => {
+  u = norm(u); v = norm(v);
+  const ax = cross(u, v), s = Math.hypot(...ax), c = dot(u, v);
+  if (s < 1e-6) return (p) => p.slice();
+  const k = ax.map((x) => x / s);
+  return (p) => { const kxp = cross(k, p), kdp = dot(k, p); return [0, 1, 2].map((i) => p[i] * c + kxp[i] * s + k[i] * kdp * (1 - c)); };
+};
+
+// ---------- pose de repouso com o skin ----------
+const skin = root.listSkins()[0];
+const joints = skin.listJoints();
+const ibm = skin.getInverseBindMatrices();
+const skinMats = joints.map((j, i) => mul(j.getWorldMatrix(), ibm.getElement(i, [])));
+const bonePos = Object.fromEntries(joints.map((j) => { const w = j.getWorldMatrix(); return [j.getName(), [w[12], w[13], w[14]]]; }));
+const jointPartIdx = joints.map((j) => PARTS.indexOf(partOf(j.getName())));
+const jointPos = {};
+for (const p of PARTS) {
+  const name = joints.map((j) => j.getName()).find((n) => JOINT_BONE[p].test(n));
+  if (!name) throw new Error('sem osso para ' + p);
+  jointPos[p] = bonePos[name];
+}
+
+const meshNode = root.listNodes().find((n) => n.getMesh() && n.getSkin());
+const prim = meshNode.getMesh().listPrimitives()[0];
+const A = (s) => prim.getAttribute(s);
+const POS = A('POSITION'), NRM = A('NORMAL'), JNT = A('JOINTS_0'), WGT = A('WEIGHTS_0'), UV = A('TEXCOORD_0'), COL = A('COLOR_0');
+const idx = prim.getIndices();
+const nTri = (idx ? idx.getCount() : POS.getCount()) / 3;
+const vi = (t, k) => (idx ? idx.getScalar(t * 3 + k) : t * 3 + k);
+
+const vtx = []; // por vértice: pos, nrm, peso por membro
+for (let i = 0; i < POS.getCount(); i++) {
+  const p = POS.getElement(i, []), n = NRM ? NRM.getElement(i, []) : [0, 1, 0];
+  const ji = JNT.getElement(i, []), wi = WGT.getElement(i, []);
+  let P = [0, 0, 0], N = [0, 0, 0];
+  const partW = new Array(PARTS.length).fill(0);
+  for (let k = 0; k < 4; k++) {
+    if (!wi[k]) continue;
+    P = add(P, xf(skinMats[ji[k]], p).map((v) => v * wi[k]));
+    N = add(N, xf(skinMats[ji[k]], n, 0).map((v) => v * wi[k]));
+    partW[jointPartIdx[ji[k]]] += wi[k];
+  }
+  vtx.push({ P, N: norm(N), partW });
+}
+
+// triângulo → membro de maior peso somado
+const triPart = new Array(nTri);
+for (let t = 0; t < nTri; t++) {
+  const w = new Array(PARTS.length).fill(0);
+  for (let k = 0; k < 3; k++) vtx[vi(t, k)].partW.forEach((x, j) => (w[j] += x));
+  triPart[t] = w.indexOf(Math.max(...w));
+}
+
+// ---------- frente para −Z: o pé fica à frente do tornozelo ----------
+let fz = 0, fc = 0;
+for (let t = 0; t < nTri; t++) {
+  const p = PARTS[triPart[t]];
+  if (p !== 'LeftFoot' && p !== 'RightFoot') continue;
+  for (let k = 0; k < 3; k++) { fz += vtx[vi(t, k)].P[2] - jointPos[p][2]; fc++; }
+}
+const faceFlip = fz / fc > 0; // de frente para +Z → gira 180° em Y
+// mesmo lado: o braço esquerdo tem que ficar em −X depois do giro (frente −Z)
+const toRbx = (p) => (faceFlip ? [-p[0], p[1], -p[2]] : p.slice());
+
+// aplica o giro a tudo
+for (const v of vtx) { v.P = toRbx(v.P); v.N = toRbx(v.N); }
+for (const p of PARTS) jointPos[p] = toRbx(jointPos[p]);
+if (jointPos.LeftUpperArm[0] > 0) throw new Error('lado trocado: braço esquerdo em +X');
+
+// ---------- braços para baixo ----------
+// cada membro guarda um transform rígido (pivô antigo → pivô novo, rotação)
+const segXf = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
+const segRot = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
+for (const side of ['Left', 'Right']) {
+  const S = jointPos[side + 'UpperArm'], E = jointPos[side + 'LowerArm'], W = jointPos[side + 'Hand'];
+  const RU = rotFromTo(sub(E, S), [0, -1, 0]);
+  const E2 = add(S, RU(sub(E, S)));
+  const RL = rotFromTo(sub(W, E), [0, -1, 0]);
+  const W2 = add(E2, RL(sub(W, E)));
+  segXf[side + 'UpperArm'] = (v) => add(S, RU(sub(v, S)));
+  segXf[side + 'LowerArm'] = (v) => add(E2, RL(sub(v, E)));
+  segXf[side + 'Hand'] = (v) => add(W2, RL(sub(v, W)));
+  segRot[side + 'UpperArm'] = RU; segRot[side + 'LowerArm'] = RL; segRot[side + 'Hand'] = RL;
+  jointPos[side + 'LowerArm'] = E2; jointPos[side + 'Hand'] = W2;
+}
+
+// monta os triângulos de cada membro (sem índice, já "unweld")
+const parts = Object.fromEntries(PARTS.map((p) => [p, { pos: [], nrm: [], uv: [], col: [] }]));
+for (let t = 0; t < nTri; t++) {
+  const p = PARTS[triPart[t]], g = parts[p];
+  for (let k = 0; k < 3; k++) {
+    const i = vi(t, k), v = vtx[i];
+    g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
+    if (UV) g.uv.push(UV.getElement(i, []));
+    if (COL) g.col.push(COL.getElement(i, []));
+  }
+}
+
+// braço não pode entrar no tronco: afasta a cadeia do braço para fora
+const ext = (pts, f) => pts.reduce((m, v) => Math.max(m, f(v)), -Infinity);
+for (const side of ['Left', 'Right']) {
+  const sgn = side === 'Left' ? -1 : 1;
+  const torsoOut = ext(parts.UpperTorso.pos, (v) => sgn * v[0]);
+  const armIn = -ext(parts[side + 'UpperArm'].pos, (v) => -sgn * v[0]);
+  const gap = 0.012 * (ext(vtx, (v) => v.P[1]) - -ext(vtx, (v) => -v.P[1]));
+  const d = torsoOut + gap - armIn;
+  if (d > 0) {
+    for (const p of ['UpperArm', 'LowerArm', 'Hand'].map((s) => side + s)) {
+      for (const v of parts[p].pos) v[0] += sgn * d;
+      jointPos[p] = [jointPos[p][0] + sgn * d, jointPos[p][1], jointPos[p][2]];
+    }
+  }
+}
+
+// ---------- escala e chão ----------
+let minY = Infinity, maxY = -Infinity, cx = 0, cz = 0, cn = 0;
+for (const p of PARTS) for (const v of parts[p].pos) { minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]); }
+for (const v of parts.LowerTorso.pos) { cx += v[0]; cz += v[2]; cn++; }
+cx /= cn; cz /= cn;
+const sc = HEIGHT / (maxY - minY);
+const fin = (v) => [(v[0] - cx) * sc, (v[1] - minY) * sc, (v[2] - cz) * sc];
+for (const p of PARTS) { parts[p].pos = parts[p].pos.map(fin); jointPos[p] = fin(jointPos[p]); }
+
+// ---------- novo documento ----------
+const out = new (await import('@gltf-transform/core')).Document();
+const buf = out.createBuffer();
+const scene = out.createScene('Scene');
+const oldMat = prim.getMaterial();
+let mat;
+let palette = null;
+if (COL) {
+  // paleta: uma célula por cor (cor do 1º vértice do triângulo)
+  const key = (c) => c.slice(0, 3).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255)).join(',');
+  palette = new Map();
+  for (const p of PARTS) { const c = parts[p].col; for (let i = 0; i < c.length; i += 3) { const k = key(c[i]); if (!palette.has(k)) palette.set(k, palette.size); } }
+  const N = palette.size, G = Math.ceil(Math.sqrt(N)), CELL = 8, Wd = G * CELL;
+  const png = new PNG({ width: Wd, height: Wd });
+  const cols = [...palette.keys()].map((k) => k.split(',').map(Number));
+  const toS = (v) => { v /= 255; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)); };
+  for (let y = 0; y < Wd; y++) for (let x = 0; x < Wd; x++) {
+    const c = cols[Math.floor(y / CELL) * G + Math.floor(x / CELL)] || [0, 0, 0];
+    const o = (y * Wd + x) * 4; png.data[o] = toS(c[0]); png.data[o + 1] = toS(c[1]); png.data[o + 2] = toS(c[2]); png.data[o + 3] = 255;
+  }
+  for (const p of PARTS) {
+    const g = parts[p]; g.uv = [];
+    for (let i = 0; i < g.col.length; i += 3) {
+      const pi = palette.get(key(g.col[i])), u = ((pi % G) + 0.5) / G, v = (Math.floor(pi / G) + 0.5) / G;
+      g.uv.push([u, v], [u, v], [u, v]);
+    }
+  }
+  const tex = out.createTexture('palette').setImage(PNG.sync.write(png)).setMimeType('image/png');
+  mat = out.createMaterial('voxel').setBaseColorTexture(tex).setRoughnessFactor(1).setMetallicFactor(0);
+} else {
+  mat = out.createMaterial('skin').setRoughnessFactor(oldMat?.getRoughnessFactor() ?? 1).setMetallicFactor(0);
+  const bc = oldMat?.getBaseColorTexture();
+  if (bc) mat.setBaseColorTexture(out.createTexture('base').setImage(bc.getImage()).setMimeType(bc.getMimeType()));
+  const nt = oldMat?.getNormalTexture();
+  if (nt) mat.setNormalTexture(out.createTexture('normal').setImage(nt.getImage()).setMimeType(nt.getMimeType()));
+}
+
+const info = { height: HEIGHT, parts: {}, joints: {} };
+let tris = 0;
+for (const p of PARTS) {
+  const g = parts[p];
+  if (!g.pos.length) throw new Error('membro vazio: ' + p);
+  const acc = (type, arr) => out.createAccessor().setType(type).setArray(new Float32Array(arr.flat())).setBuffer(buf);
+  const pr = out.createPrimitive().setAttribute('POSITION', acc('VEC3', g.pos)).setAttribute('NORMAL', acc('VEC3', g.nrm)).setMaterial(mat);
+  if (g.uv.length) pr.setAttribute('TEXCOORD_0', acc('VEC2', g.uv));
+  const m = out.createMesh(p).addPrimitive(pr);
+  scene.addChild(out.createNode(p).setMesh(m));
+  const mn = [0, 1, 2].map((k) => Math.min(...g.pos.map((v) => v[k]))), mx = [0, 1, 2].map((k) => Math.max(...g.pos.map((v) => v[k])));
+  info.parts[p] = { center: mn.map((v, k) => +((v + mx[k]) / 2).toFixed(4)), size: mn.map((v, k) => +(mx[k] - v).toFixed(4)), tris: g.pos.length / 3 };
+  info.joints[p] = jointPos[p].map((v) => +v.toFixed(4));
+  tris += g.pos.length / 3;
+}
+await io.write(dst, out);
+fs.writeFileSync(dst.replace(/\.glb$/, '.json'), JSON.stringify(info, null, 1));
+console.log(src.split(/[\\/]/).pop(), 'giro', faceFlip, 'tris', tris, 'paleta', palette ? palette.size : '-', 'max/membro', Math.max(...Object.values(info.parts).map((x) => x.tris)));

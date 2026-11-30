@@ -6,6 +6,7 @@ local URL = "http://localhost:5179/roblox/src/"
 
 local FILES = {
 	{ "ReplicatedStorage/RastaxShared/Config.luau", "ModuleScript" },
+	{ "ReplicatedStorage/RastaxChars/Animate.client.luau", "LocalScript" },
 	{ "ServerStorage/RastaxGen/LevelGen.luau", "ModuleScript" },
 	{ "ServerStorage/RastaxGen/Builder.luau", "ModuleScript" },
 	{ "ServerScriptService/RastaxServer.server.luau", "Script" },
