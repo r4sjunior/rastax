@@ -117,6 +117,8 @@ for (const v of vtx) { v.P = toRbx(v.P); v.N = toRbx(v.N); }
 for (const p of PARTS) jointPos[p] = toRbx(jointPos[p]);
 if (jointPos.LeftUpperArm[0] > 0) throw new Error('lado trocado: braço esquerdo em +X');
 
+const jointPos0 = Object.fromEntries(PARTS.map((p) => [p, jointPos[p].slice()])); // antes de abaixar os braços
+
 // ---------- braços para baixo ----------
 // cada membro guarda um transform rígido (pivô antigo → pivô novo, rotação)
 const segXf = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
@@ -144,6 +146,43 @@ for (let t = 0; t < nTri; t++) {
     if (UV) g.uv.push(UV.getElement(i, []));
     if (COL) g.col.push(COL.getElement(i, []));
   }
+}
+
+// ---------- sobreposição nas juntas ----------
+// Membros rígidos cortados bem na junta abrem uma cunha vazia quando dobram (joelho, cotovelo…).
+// Os triângulos perto da junta vão também para o outro membro: ao dobrar, a cópia tampa o vão.
+// (Ombro fica de fora: o afastamento do braço abaixo mede só a malha do próprio braço.)
+const OVERLAP = [
+  ['LeftUpperLeg', 'LeftLowerLeg'], ['RightUpperLeg', 'RightLowerLeg'],
+  ['LeftLowerLeg', 'LeftFoot'], ['RightLowerLeg', 'RightFoot'],
+  ['LowerTorso', 'LeftUpperLeg'], ['LowerTorso', 'RightUpperLeg'],
+  ['LeftUpperArm', 'LeftLowerArm'], ['RightUpperArm', 'RightLowerArm'],
+  ['LeftLowerArm', 'LeftHand'], ['RightLowerArm', 'RightHand'],
+];
+{
+  const ys = vtx.map((v) => v.P[1]);
+  const H = Math.max(...ys) - Math.min(...ys);
+  const R = 0.05 * H; // ~0,27 stud no tamanho final
+  const extra = Object.fromEntries(PARTS.map((p) => [p, []]));
+  for (let t = 0; t < nTri; t++) {
+    const own = PARTS[triPart[t]];
+    const c = [0, 1, 2].map((a) => (vtx[vi(t, 0)].P[a] + vtx[vi(t, 1)].P[a] + vtx[vi(t, 2)].P[a]) / 3);
+    for (const [pa, ch] of OVERLAP) {
+      if (own !== pa && own !== ch) continue;
+      if (Math.hypot(...sub(c, jointPos0[ch])) > R) continue;
+      extra[own === pa ? ch : pa].push(t);
+    }
+  }
+  for (const p of PARTS) {
+    const g = parts[p];
+    for (const t of extra[p]) for (let k = 0; k < 3; k++) {
+      const i = vi(t, k), v = vtx[i];
+      g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
+      if (UV) g.uv.push(UV.getElement(i, []));
+      if (COL) g.col.push(COL.getElement(i, []));
+    }
+  }
+  console.log('sobreposição:', PARTS.filter((p) => extra[p].length).map((p) => `${p}+${extra[p].length}`).join(' '));
 }
 
 // braço não pode entrar no tronco: afasta a cadeia do braço para fora, só o necessário.
