@@ -43,8 +43,8 @@ end
 local folder = RS:FindFirstChild("RastaxChars") or Instance.new("Folder")
 folder.Name = "RastaxChars"
 folder.Parent = RS
-local import = workspace:FindFirstChild("RastaxImport")
-assert(import, "falta Workspace.RastaxImport com os modelos importados")
+local import = workspace:FindFirstChild("RastaxImport") or game:GetService("ServerStorage"):FindFirstChild("RastaxImport")
+assert(import, "falta Workspace.RastaxImport (ou ServerStorage.RastaxImport) com os modelos importados")
 
 local report = {}
 for n = 1, 8 do

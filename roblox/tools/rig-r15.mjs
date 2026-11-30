@@ -146,14 +146,23 @@ for (let t = 0; t < nTri; t++) {
   }
 }
 
-// braço não pode entrar no tronco: afasta a cadeia do braço para fora
+// braço não pode entrar no tronco: afasta a cadeia do braço para fora, só o necessário.
+// Usa percentis (não o extremo) e só o tronco na altura do braço: um voxel solto, dread ou
+// manga presa no osso do ombro jogaria o braço longe do corpo.
 const ext = (pts, f) => pts.reduce((m, v) => Math.max(m, f(v)), -Infinity);
+const pct = (vals, q) => { const s = vals.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; };
 for (const side of ['Left', 'Right']) {
   const sgn = side === 'Left' ? -1 : 1;
-  const torsoOut = ext(parts.UpperTorso.pos, (v) => sgn * v[0]);
-  const armIn = -ext(parts[side + 'UpperArm'].pos, (v) => -sgn * v[0]);
-  const gap = 0.012 * (ext(vtx, (v) => v.P[1]) - -ext(vtx, (v) => -v.P[1]));
-  const d = torsoOut + gap - armIn;
+  const arm = parts[side + 'UpperArm'].pos;
+  const y0 = -ext(arm, (v) => -v[1]), y1 = ext(arm, (v) => v[1]);
+  // só da base até 65% da altura do braço: no topo fica o ombro, que pode sobrepor
+  let torso = parts.UpperTorso.pos.filter((v) => v[1] >= y0 && v[1] <= y0 + 0.65 * (y1 - y0));
+  if (torso.length < 30) torso = parts.UpperTorso.pos;
+  const torsoOut = pct(torso.map((v) => sgn * v[0]), 0.9);
+  const armIn = pct(arm.map((v) => sgn * v[0]), 0.03);
+  const d = torsoOut - armIn;
+  if (process.env.DEBUG) console.log(side, 'tronco x', [0.5, 0.75, 0.9, 0.97, 1].map((q) => pct(torso.map((v) => sgn * v[0]), q).toFixed(3)).join(' '), 'braço x', [0, 0.03, 0.5, 1].map((q) => pct(arm.map((v) => sgn * v[0]), q).toFixed(3)).join(' '), 'y', y0.toFixed(2), y1.toFixed(2), 'ombro', jointPos[side + 'UpperArm'].map((x) => x.toFixed(3)).join(','));
+  console.log(`${side}: tronco ${torsoOut.toFixed(3)} braço ${armIn.toFixed(3)} → afasta ${Math.max(0, d).toFixed(3)}`);
   if (d > 0) {
     for (const p of ['UpperArm', 'LowerArm', 'Hand'].map((s) => side + s)) {
       for (const v of parts[p].pos) v[0] += sgn * d;
