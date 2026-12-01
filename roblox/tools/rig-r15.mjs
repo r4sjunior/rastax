@@ -63,6 +63,34 @@ const joints = skin.listJoints();
 const ibm = skin.getInverseBindMatrices();
 const skinMats = joints.map((j, i) => mul(j.getWorldMatrix(), ibm.getElement(i, [])));
 const bonePos = Object.fromEntries(joints.map((j) => { const w = j.getWorldMatrix(); return [j.getName(), [w[12], w[13], w[14]]]; }));
+
+// ---------- braços para baixo pelo próprio skin ----------
+// Girar o braço já cortado deixa para trás os triângulos do ombro que pertencem ao tronco
+// (pontas e rasgos). Girando os ossos antes do skinning, os vértices de peso misto se
+// deformam suaves e o corte por membro sai limpo. (ARMS=rigido volta ao método antigo.)
+const ARMS_SKIN = process.env.ARMS !== 'rigido';
+if (ARMS_SKIN) {
+  const names = joints.map((j) => j.getName());
+  const byRe = (re) => names.find((n) => re.test(n));
+  const subtree = (name) => { const out = new Set(); const walk = (n) => { out.add(n.getName()); n.listChildren().forEach(walk); }; walk(joints[names.indexOf(name)]); return out; };
+  const pivotMat = (R, P) => { const c = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(R); const t = sub(P, R(P)); return [...c[0], 0, ...c[1], 0, ...c[2], 0, ...t, 1]; };
+  for (const side of ['Left', 'Right']) {
+    const an = byRe(JOINT_BONE[side + 'UpperArm']), fn = byRe(JOINT_BONE[side + 'LowerArm']), hn = byRe(JOINT_BONE[side + 'Hand']);
+    const S = bonePos[an], E = bonePos[fn], W = bonePos[hn];
+    const RU = rotFromTo(sub(E, S), [0, -1, 0]);
+    const D1 = pivotMat(RU, S);
+    const E2 = xf(D1, E), W1 = xf(D1, W);
+    const D2 = mul(pivotMat(rotFromTo(sub(W1, E2), [0, -1, 0]), E2), D1);
+    const armSet = subtree(an), foreSet = subtree(fn);
+    joints.forEach((j, i) => {
+      const n = j.getName();
+      if (!armSet.has(n)) return;
+      const D = foreSet.has(n) ? D2 : D1;
+      skinMats[i] = mul(D, skinMats[i]);
+      bonePos[n] = xf(D, bonePos[n]);
+    });
+  }
+}
 const jointPartIdx = joints.map((j) => PARTS.indexOf(partOf(j.getName())));
 const jointPos = {};
 for (const p of PARTS) {
@@ -158,7 +186,7 @@ const segRot = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
     segXf.Head = (v) => add(J, R(sub(v, J))); segRot.Head = R;
   }
 }
-for (const side of ['Left', 'Right']) {
+for (const side of ARMS_SKIN ? [] : ['Left', 'Right']) {
   const S = jointPos[side + 'UpperArm'], E = jointPos[side + 'LowerArm'], W = jointPos[side + 'Hand'];
   const RU = rotFromTo(sub(E, S), [0, -1, 0]);
   const E2 = add(S, RU(sub(E, S)));
@@ -177,7 +205,7 @@ for (let t = 0; t < nTri; t++) {
   const p = PARTS[triPart[t]], g = parts[p];
   for (let k = 0; k < 3; k++) {
     const i = vi(t, k), v = vtx[i];
-    g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
+    g.pos.push(segXf[p](v.P).slice()); g.nrm.push(norm(segRot[p](v.N)));
     if (UV) g.uv.push(v.uv);
     if (COL) g.col.push(v.col);
   }
@@ -186,13 +214,14 @@ for (let t = 0; t < nTri; t++) {
 // ---------- sobreposição nas juntas ----------
 // Membros rígidos cortados bem na junta abrem uma cunha vazia quando dobram (joelho, cotovelo…).
 // Os triângulos perto da junta vão também para o outro membro: ao dobrar, a cópia tampa o vão.
-// (Ombro fica de fora: o afastamento do braço abaixo mede só a malha do próprio braço.)
+// (Com ARMS=rigido o ombro fica de fora: o afastamento do braço mede só a malha do próprio braço.)
 const OVERLAP = [
   ['LeftUpperLeg', 'LeftLowerLeg'], ['RightUpperLeg', 'RightLowerLeg'],
   ['LeftLowerLeg', 'LeftFoot'], ['RightLowerLeg', 'RightFoot'],
   ['LowerTorso', 'LeftUpperLeg'], ['LowerTorso', 'RightUpperLeg'],
   ['LeftUpperArm', 'LeftLowerArm'], ['RightUpperArm', 'RightLowerArm'],
   ['LeftLowerArm', 'LeftHand'], ['RightLowerArm', 'RightHand'],
+  ...(ARMS_SKIN ? [['UpperTorso', 'LeftUpperArm'], ['UpperTorso', 'RightUpperArm'], ['UpperTorso', 'Head'], ['LowerTorso', 'UpperTorso']] : []),
 ];
 {
   const ys = vtx.map((v) => v.P[1]);
@@ -212,7 +241,7 @@ const OVERLAP = [
     const g = parts[p];
     for (const t of extra[p]) for (let k = 0; k < 3; k++) {
       const i = vi(t, k), v = vtx[i];
-      g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
+      g.pos.push(segXf[p](v.P).slice()); g.nrm.push(norm(segRot[p](v.N)));
       if (UV) g.uv.push(v.uv);
       if (COL) g.col.push(v.col);
     }
@@ -225,7 +254,7 @@ const OVERLAP = [
 // manga presa no osso do ombro jogaria o braço longe do corpo.
 const ext = (pts, f) => pts.reduce((m, v) => Math.max(m, f(v)), -Infinity);
 const pct = (vals, q) => { const s = vals.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; };
-for (const side of ['Left', 'Right']) {
+for (const side of ARMS_SKIN ? [] : ['Left', 'Right']) { // com ARMS_SKIN o braço já desce no lugar certo; afastar abriria vão no ombro
   const sgn = side === 'Left' ? -1 : 1;
   const arm = parts[side + 'UpperArm'].pos;
   const y0 = -ext(arm, (v) => -v[1]), y1 = ext(arm, (v) => v[1]);

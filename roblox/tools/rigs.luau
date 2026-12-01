@@ -98,6 +98,8 @@ for n = 1, 8 do
 		p.CanCollide = false
 		p.Massless = false
 		p.CastShadow = true
+		-- sem LOD automático: o Roblox simplifica a malha à distância e a skin do Tripo racha
+		pcall(function() p.RenderFidelity = Enum.RenderFidelity.Precise end)
 		p.Parent = rig
 		parts[name] = p
 	end
