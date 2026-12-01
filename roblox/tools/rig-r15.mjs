@@ -8,6 +8,7 @@
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { PNG } from 'pngjs';
+import jpeg from 'jpeg-js';
 import fs from 'node:fs';
 
 const HEIGHT = 5.4;
@@ -24,7 +25,7 @@ const PART_RULES = [
   [/Left_?(Foot|Toe)/i, 'LeftFoot'], [/Right_?(Foot|Toe)/i, 'RightFoot'],
   [/Left_?Leg$/i, 'LeftLowerLeg'], [/Right_?Leg$/i, 'RightLowerLeg'],
   [/Left_?(Thigh|UpLeg)/i, 'LeftUpperLeg'], [/Right_?(Thigh|UpLeg)/i, 'RightUpperLeg'],
-  [/Head|Neck/i, 'Head'],
+  [/Smoke/i, 'Head'], [/Head|Neck/i, 'Head'],
   [/Chest|Belly|Spine1|Spine2|Shoulder/i, 'UpperTorso'],
   [/.*/, 'LowerTorso'],
 ];
@@ -70,28 +71,53 @@ for (const p of PARTS) {
   jointPos[p] = bonePos[name];
 }
 
+// Malhas: a principal (maior) + extras opacas com textura própria (cigarro, cachimbo), que entram
+// numa faixa de atlas no pé da textura principal (o MeshPart do Roblox tem uma textura só).
+// Malhas translúcidas (fumaça com ossos Smoke_*) ficam de fora: no Roblox viram ParticleEmitter
+// na brasa (info.fx.ember), achada pelos texels emissivos das extras.
 const meshNode = root.listNodes().find((n) => n.getMesh() && n.getSkin());
-const prim = meshNode.getMesh().listPrimitives()[0];
-const A = (s) => prim.getAttribute(s);
-const POS = A('POSITION'), NRM = A('NORMAL'), JNT = A('JOINTS_0'), WGT = A('WEIGHTS_0'), UV = A('TEXCOORD_0'), COL = A('COLOR_0');
-const idx = prim.getIndices();
-const nTri = (idx ? idx.getCount() : POS.getCount()) / 3;
-const vi = (t, k) => (idx ? idx.getScalar(t * 3 + k) : t * 3 + k);
-
-const vtx = []; // por vértice: pos, nrm, peso por membro
-for (let i = 0; i < POS.getCount(); i++) {
-  const p = POS.getElement(i, []), n = NRM ? NRM.getElement(i, []) : [0, 1, 0];
-  const ji = JNT.getElement(i, []), wi = WGT.getElement(i, []);
-  let P = [0, 0, 0], N = [0, 0, 0];
-  const partW = new Array(PARTS.length).fill(0);
-  for (let k = 0; k < 4; k++) {
-    if (!wi[k]) continue;
-    P = add(P, xf(skinMats[ji[k]], p).map((v) => v * wi[k]));
-    N = add(N, xf(skinMats[ji[k]], n, 0).map((v) => v * wi[k]));
-    partW[jointPartIdx[ji[k]]] += wi[k];
+const allPrims = meshNode.getMesh().listPrimitives();
+const prim = allPrims.reduce((a, b) => (b.getAttribute('POSITION').getCount() > a.getAttribute('POSITION').getCount() ? b : a));
+const extras = allPrims.filter((p) => p !== prim && p.getMaterial()?.getAlphaMode() !== 'BLEND');
+const skipped = allPrims.filter((p) => p !== prim && !extras.includes(p));
+const UV = prim.getAttribute('TEXCOORD_0'), COL = prim.getAttribute('COLOR_0');
+const decodeImg = (tex) => (tex.getMimeType() === 'image/png' ? PNG.sync.read(Buffer.from(tex.getImage())) : jpeg.decode(Buffer.from(tex.getImage()), { useTArray: true }));
+const sampleImg = (im, uv) => { const x = Math.min(im.width - 1, Math.floor(uv[0] * im.width)), y = Math.min(im.height - 1, Math.floor(uv[1] * im.height)); return [...im.data.slice((y * im.width + x) * 4, (y * im.width + x) * 4 + 3)]; };
+const STRIP = extras.length ? 16 / 1024 : 0; // fração da textura reservada para a faixa
+const vtx = []; // por vértice: pos, nrm, peso por membro, uv, cor
+const triV = [];
+const emberV = [];
+allPrims.forEach((pr) => {
+  if (skipped.includes(pr)) return;
+  const A = (s) => pr.getAttribute(s);
+  const POS = A('POSITION'), NRM = A('NORMAL'), JNT = A('JOINTS_0'), WGT = A('WEIGHTS_0'), PUV = A('TEXCOORD_0'), PCOL = A('COLOR_0');
+  const ei = extras.indexOf(pr);
+  const em = ei >= 0 && pr.getMaterial().getEmissiveTexture() ? decodeImg(pr.getMaterial().getEmissiveTexture()) : null;
+  const base = vtx.length;
+  for (let i = 0; i < POS.getCount(); i++) {
+    const p = POS.getElement(i, []), n = NRM ? NRM.getElement(i, []) : [0, 1, 0];
+    const ji = JNT.getElement(i, []), wi = WGT.getElement(i, []);
+    let P = [0, 0, 0], N = [0, 0, 0];
+    const partW = new Array(PARTS.length).fill(0);
+    for (let k = 0; k < 4; k++) {
+      if (!wi[k]) continue;
+      P = add(P, xf(skinMats[ji[k]], p).map((v) => v * wi[k]));
+      N = add(N, xf(skinMats[ji[k]], n, 0).map((v) => v * wi[k]));
+      partW[jointPartIdx[ji[k]]] += wi[k];
+    }
+    let uv = PUV ? PUV.getElement(i, []) : [0, 0];
+    if (em && Math.max(...sampleImg(em, uv)) > 64) emberV.push(base + i);
+    // principal: encolhe em v para abrir a faixa; extra: vai para a sua fatia da faixa
+    uv = ei >= 0 ? [(ei + uv[0]) / extras.length, 1 - STRIP + uv[1] * STRIP] : [uv[0], uv[1] * (1 - STRIP)];
+    vtx.push({ P, N: norm(N), partW, uv, col: PCOL ? PCOL.getElement(i, []) : null });
   }
-  vtx.push({ P, N: norm(N), partW });
-}
+  const idx = pr.getIndices();
+  const n = (idx ? idx.getCount() : POS.getCount()) / 3;
+  for (let t = 0; t < n; t++) triV.push([0, 1, 2].map((k) => base + (idx ? idx.getScalar(t * 3 + k) : t * 3 + k)));
+});
+const nTri = triV.length;
+const vi = (t, k) => triV[t][k];
+if (skipped.length) console.log('fora da malha:', skipped.map((p) => p.getMaterial()?.getName()).join(', '), '| brasa:', emberV.length, 'vértices');
 
 // triângulo → membro de maior peso somado
 const triPart = new Array(nTri);
@@ -143,8 +169,8 @@ for (let t = 0; t < nTri; t++) {
   for (let k = 0; k < 3; k++) {
     const i = vi(t, k), v = vtx[i];
     g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
-    if (UV) g.uv.push(UV.getElement(i, []));
-    if (COL) g.col.push(COL.getElement(i, []));
+    if (UV) g.uv.push(v.uv);
+    if (COL) g.col.push(v.col);
   }
 }
 
@@ -178,8 +204,8 @@ const OVERLAP = [
     for (const t of extra[p]) for (let k = 0; k < 3; k++) {
       const i = vi(t, k), v = vtx[i];
       g.pos.push(segXf[p](v.P)); g.nrm.push(norm(segRot[p](v.N)));
-      if (UV) g.uv.push(UV.getElement(i, []));
-      if (COL) g.col.push(COL.getElement(i, []));
+      if (UV) g.uv.push(v.uv);
+      if (COL) g.col.push(v.col);
     }
   }
   console.log('sobreposição:', PARTS.filter((p) => extra[p].length).map((p) => `${p}+${extra[p].length}`).join(' '));
@@ -251,12 +277,38 @@ if (COL) {
 } else {
   mat = out.createMaterial('skin').setRoughnessFactor(oldMat?.getRoughnessFactor() ?? 1).setMetallicFactor(0);
   const bc = oldMat?.getBaseColorTexture();
-  if (bc) mat.setBaseColorTexture(out.createTexture('base').setImage(bc.getImage()).setMimeType(bc.getMimeType()));
   const nt = oldMat?.getNormalTexture();
-  if (nt) mat.setNormalTexture(out.createTexture('normal').setImage(nt.getImage()).setMimeType(nt.getMimeType()));
+  if (!extras.length) {
+    if (bc) mat.setBaseColorTexture(out.createTexture('base').setImage(bc.getImage()).setMimeType(bc.getMimeType()));
+    if (nt) mat.setNormalTexture(out.createTexture('normal').setImage(nt.getImage()).setMimeType(nt.getMimeType()));
+  } else {
+    // atlas: a textura principal encolhida em v (bilinear) + faixa embaixo com a textura de cada extra
+    const atlas = (mainTex, extraImg) => {
+      const im = decodeImg(mainTex), W = im.width, H = im.height, mainH = Math.round(H * (1 - STRIP));
+      const o = Buffer.alloc(W * H * 4);
+      for (let y = 0; y < mainH; y++) {
+        const sy = ((y + 0.5) / mainH) * H - 0.5, y0 = Math.max(0, Math.floor(sy)), y1 = Math.min(H - 1, y0 + 1), f = Math.max(0, sy - y0);
+        for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) o[(y * W + x) * 4 + c] = Math.round(im.data[(y0 * W + x) * 4 + c] * (1 - f) + im.data[(y1 * W + x) * 4 + c] * f);
+      }
+      for (let y = mainH; y < H; y++) for (let x = 0; x < W; x++) {
+        const e = Math.min(extras.length - 1, Math.floor((x / W) * extras.length));
+        const ex = extraImg(e), uv = [((x / W) * extras.length - e), (y - mainH + 0.5) / (H - mainH)];
+        const c = ex ? sampleImg(ex, uv) : [128, 128, 255];
+        o.set([...c, 255], (y * W + x) * 4);
+      }
+      return jpeg.encode({ data: o, width: W, height: H }, 92).data;
+    };
+    if (bc) mat.setBaseColorTexture(out.createTexture('base').setImage(atlas(bc, (e) => { const t = extras[e].getMaterial().getBaseColorTexture(); return t ? decodeImg(t) : null; })).setMimeType('image/jpeg'));
+    if (nt) mat.setNormalTexture(out.createTexture('normal').setImage(atlas(nt, () => null)).setMimeType('image/jpeg'));
+  }
 }
 
 const info = { height: HEIGHT, parts: {}, joints: {} };
+// brasa (cigarro/cachimbo): no Roblox vira luz + fumaça de partículas presas à cabeça
+if (emberV.length) {
+  const c = [0, 1, 2].map((a) => emberV.reduce((s, i) => s + vtx[i].P[a], 0) / emberV.length);
+  info.fx = { ember: fin(c).map((v) => +v.toFixed(4)) };
+}
 let tris = 0;
 for (const p of PARTS) {
   const g = parts[p];

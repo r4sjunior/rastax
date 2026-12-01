@@ -114,6 +114,38 @@ for n = 1, 8 do
 		m.Parent = p1
 	end
 
+	-- brasa do cigarro/cachimbo: luz laranja fraca + fumaça de partículas subindo
+	if info.fx and info.fx.ember then
+		local at = Instance.new("Attachment")
+		at.Name = "Brasa"
+		at.Position = parts.Head.CFrame:PointToObjectSpace(v3(info.fx.ember))
+		at.Parent = parts.Head
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 110, 30)
+		light.Brightness = 1.2
+		light.Range = 2.5
+		light.Shadows = false
+		light.Parent = at
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "Fumaca"
+		pe.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		pe.Color = ColorSequence.new(Color3.fromRGB(225, 225, 220))
+		pe.LightEmission = 0
+		pe.LightInfluence = 0.6
+		pe.Rate = 7
+		pe.Lifetime = NumberRange.new(1.2, 2)
+		pe.Speed = NumberRange.new(0.4, 0.9)
+		pe.EmissionDirection = Enum.NormalId.Top
+		pe.SpreadAngle = Vector2.new(12, 12)
+		pe.Acceleration = Vector3.new(0, 0.8, 0)
+		pe.Drag = 1
+		pe.Rotation = NumberRange.new(0, 360)
+		pe.RotSpeed = NumberRange.new(-40, 40)
+		pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.12), NumberSequenceKeypoint.new(1, 0.9) })
+		pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(0.3, 0.6), NumberSequenceKeypoint.new(1, 1) })
+		pe.Parent = at
+	end
+
 	local hum = Instance.new("Humanoid")
 	hum.RigType = Enum.HumanoidRigType.R15
 	pcall(function() hum.AutomaticScalingEnabled = false end)

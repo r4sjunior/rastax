@@ -41,7 +41,7 @@ As fases ficam salvas no place (grade 5 × 4, ~26 mil peças). Cada fase tem atr
 
 ## Personagens (RASTA 01–08)
 
-O menu tem a escolha de personagem: os 8 RASTAs (rigs R15 próprios, com as animações padrão do Roblox) ou o avatar do jogador. A escolha fica salva no perfil.
+O menu tem a escolha de personagem entre os 8 RASTAs (rigs R15 próprios, com as animações padrão do Roblox); o avatar padrão do jogador não é usado. A escolha fica salva no perfil. Cigarro e cachimbo entram na malha da cabeça (faixa de atlas no pé da textura); a fumaça vira `ParticleEmitter` + luz laranja num `Attachment` "Brasa" na cabeça, na posição `fx.ember` do JSON.
 
 1. `node roblox/tools/rig-r15.mjs <original.glb> roblox/personagens/r15/RASTA0N.glb` separa o personagem nas 15 peças do R15 (osso dominante), abaixa os braços, normaliza a altura (5,4 studs) e grava as juntas em `RASTA0N.json`. Precisa de `@gltf-transform/core`, `@gltf-transform/extensions` e `pngjs`. O RASTA 01 vem de `assets/rasta.glb` (= `ME003/ME003.glb`); os outros de `Personagens/RASTA0N/RASTA0N.glb`.
 2. No Studio, **Importar** cada `roblox/personagens/r15/RASTA0N.glb` (não os originais) e mover para `Workspace.RastaxImport`.

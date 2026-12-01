@@ -348,18 +348,22 @@ ProfileFn.OnServerInvoke = function(plr)
 	return prof and prof.best or {}, prof and prof.char or Config.DEFAULT_CHAR
 end
 
--- ---------- personagens (RASTA 01–08 ou o avatar do jogador) ----------
+-- ---------- personagens (só RASTA 01–08) ----------
 Players.CharacterAutoLoads = false
 local Chars = ReplicatedStorage:WaitForChild("RastaxChars")
-local validChar = {}
+local validChar, firstChar = {}, nil
 for _, c in Config.CHARS do
-	if c.id == "AVATAR" or Chars:FindFirstChild(c.id) then validChar[c.id] = true end
+	if Chars:FindFirstChild(c.id) then
+		validChar[c.id] = true
+		firstChar = firstChar or c.id
+	end
 end
+-- perfil antigo com "AVATAR" (opção removida) cai no RASTA padrão
 local function charOf(plr)
 	local prof = profiles[plr.UserId]
 	local id = prof and prof.char
 	if id and validChar[id] then return id end
-	return validChar[Config.DEFAULT_CHAR] and Config.DEFAULT_CHAR or "AVATAR"
+	return validChar[Config.DEFAULT_CHAR] and Config.DEFAULT_CHAR or firstChar
 end
 
 local spawnChar
@@ -377,7 +381,9 @@ function spawnChar(plr, at)
 	local old = plr.Character
 	at = at or (old and old.Parent and old:GetPivot())
 	local id = charOf(plr)
-	if id == "AVATAR" then
+	if not id then
+		-- emergência: nenhum rig em RastaxChars (place sem os RASTAs montados)
+		warn("RASTAX: nenhum RASTA em ReplicatedStorage.RastaxChars; usando o avatar do Roblox")
 		plr:LoadCharacter()
 		local c = plr.Character
 		if c and at then c:PivotTo(at) end

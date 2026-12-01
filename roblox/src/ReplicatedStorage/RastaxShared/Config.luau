@@ -126,12 +126,11 @@ function C.rankFor(t, frac, par)
 end
 
 -- personagens: rigs R15 em ReplicatedStorage.RastaxChars (gerados por tools/rigs.luau);
--- "AVATAR" usa o avatar do próprio jogador no Roblox
+-- só os RASTAs, sem o avatar do próprio jogador
 C.CHARS = {}
 for n = 1, 8 do
 	table.insert(C.CHARS, { id = string.format("RASTA%02d", n), name = string.format("RASTA %02d", n) })
 end
-table.insert(C.CHARS, { id = "AVATAR", name = "SEU AVATAR" })
 C.DEFAULT_CHAR = "RASTA01"
 
 C.RANK_COLORS = {

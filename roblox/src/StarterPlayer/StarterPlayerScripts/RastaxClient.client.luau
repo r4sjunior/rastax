@@ -486,16 +486,8 @@ local function pickChar(id)
 		charBusy = false
 	end)
 end
--- retrato 3D do rig (ViewportFrame) ou a foto do avatar do jogador
+-- retrato 3D do rig (ViewportFrame)
 local function charPortrait(tile, id)
-	if id == "AVATAR" then
-		local img = new("ImageLabel", { Parent = tile, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2 })
-		task.spawn(function()
-			local ok, url = pcall(function() return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150) end)
-			if ok then img.Image = url end
-		end)
-		return
-	end
 	local src = ReplicatedStorage:FindFirstChild("RastaxChars") and ReplicatedStorage.RastaxChars:FindFirstChild(id)
 	if not src then return end
 	local vp = new("ViewportFrame", { Parent = tile, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Ambient = Color3.fromRGB(170, 150, 160), LightColor = Color3.fromRGB(255, 235, 215), LightDirection = Vector3.new(-0.5, -1, 0.8), ZIndex = 2 })
@@ -517,9 +509,6 @@ for i, c in Config.CHARS do
 	local tile = new("TextButton", { Parent = charGrid, LayoutOrder = i, Text = "", AutoButtonColor = true, BackgroundColor3 = Color3.fromRGB(50, 20, 44), BackgroundTransparency = 0.1 }, { corner(10) })
 	local st = stroke(Color3.fromRGB(110, 70, 100), 1.5)
 	st.Parent = tile
-	if c.id == "AVATAR" then
-		text({ Parent = tile, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -2), Size = UDim2.new(1, 0, 0, 12), TextSize = 10, Text = "AVATAR", ZIndex = 3, TextStrokeTransparency = 0.3 })
-	end
 	charTiles[c.id] = { tile = tile, stroke = st }
 	tile.Activated:Connect(function()
 		sfx("beep", 1.6)
