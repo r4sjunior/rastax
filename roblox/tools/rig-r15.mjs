@@ -68,7 +68,9 @@ const bonePos = Object.fromEntries(joints.map((j) => { const w = j.getWorldMatri
 // Girar o braço já cortado deixa para trás os triângulos do ombro que pertencem ao tronco
 // (pontas e rasgos). Girando os ossos antes do skinning, os vértices de peso misto se
 // deformam suaves e o corte por membro sai limpo. (ARMS=rigido volta ao método antigo.)
-const ARMS_SKIN = process.env.ARMS !== 'rigido';
+// STATIC=1: pose original (T), sem abaixar braços nem sobrepor — para o auto-setup de avatar do Studio
+const STATIC = !!process.env.STATIC;
+const ARMS_SKIN = !STATIC && process.env.ARMS !== 'rigido';
 if (ARMS_SKIN) {
   const names = joints.map((j) => j.getName());
   const byRe = (re) => names.find((n) => re.test(n));
@@ -186,7 +188,7 @@ const segRot = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
     segXf.Head = (v) => add(J, R(sub(v, J))); segRot.Head = R;
   }
 }
-for (const side of ARMS_SKIN ? [] : ['Left', 'Right']) {
+for (const side of ARMS_SKIN || STATIC ? [] : ['Left', 'Right']) {
   const S = jointPos[side + 'UpperArm'], E = jointPos[side + 'LowerArm'], W = jointPos[side + 'Hand'];
   const RU = rotFromTo(sub(E, S), [0, -1, 0]);
   const E2 = add(S, RU(sub(E, S)));
@@ -215,7 +217,7 @@ for (let t = 0; t < nTri; t++) {
 // Membros rígidos cortados bem na junta abrem uma cunha vazia quando dobram (joelho, cotovelo…).
 // Os triângulos perto da junta vão também para o outro membro: ao dobrar, a cópia tampa o vão.
 // (Com ARMS=rigido o ombro fica de fora: o afastamento do braço mede só a malha do próprio braço.)
-const OVERLAP = [
+const OVERLAP = STATIC ? [] : [
   ['LeftUpperLeg', 'LeftLowerLeg'], ['RightUpperLeg', 'RightLowerLeg'],
   ['LeftLowerLeg', 'LeftFoot'], ['RightLowerLeg', 'RightFoot'],
   ['LowerTorso', 'LeftUpperLeg'], ['LowerTorso', 'RightUpperLeg'],
@@ -254,7 +256,7 @@ const OVERLAP = [
 // manga presa no osso do ombro jogaria o braço longe do corpo.
 const ext = (pts, f) => pts.reduce((m, v) => Math.max(m, f(v)), -Infinity);
 const pct = (vals, q) => { const s = vals.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; };
-for (const side of ARMS_SKIN ? [] : ['Left', 'Right']) { // com ARMS_SKIN o braço já desce no lugar certo; afastar abriria vão no ombro
+for (const side of ARMS_SKIN || STATIC ? [] : ['Left', 'Right']) { // com ARMS_SKIN o braço já desce no lugar certo; afastar abriria vão no ombro
   const sgn = side === 'Left' ? -1 : 1;
   const arm = parts[side + 'UpperArm'].pos;
   const y0 = -ext(arm, (v) => -v[1]), y1 = ext(arm, (v) => v[1]);
@@ -350,7 +352,7 @@ if (emberV.length) {
 let tris = 0;
 for (const p of PARTS) {
   const g = parts[p];
-  if (!g.pos.length) throw new Error('membro vazio: ' + p);
+  if (!g.pos.length) { if (STATIC) continue; throw new Error('membro vazio: ' + p); }
   // dupla face: Tripo tem trechos com a face virada para dentro (o web usa DoubleSide; o MeshPart não).
   // Cada triângulo ganha uma cópia invertida com a normal oposta, então fica fechado e iluminado dos dois lados.
   for (const k of ['pos', 'nrm', 'uv', 'col']) {
