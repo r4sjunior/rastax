@@ -34,6 +34,7 @@
       <div class="stripe"><i></i><i></i><i></i></div>
       <div class="logo"><span>RASTA</span><span class="x">X</span></div>
       <div id="tagLine" class="tag">PARKOUR NOS TELHADOS · PÔR DO SOL</div>
+      <div id="menuWord" class="word menu" title="Letras do nome da Tribo"></div>
       <div id="fasePick" class="fasepick">
         <button id="faPrev" class="arrow sm" aria-label="Fase anterior">▲</button>
         <div class="fainfo">
@@ -50,6 +51,7 @@
           <div class="chtext">
             <div class="chlabel">ESCOLHA SEU RASTA <span id="chNum">1/8</span></div>
             <div id="chName" class="chname">RASTA 01</div>
+            <div id="chBio" class="chbio"></div>
           </div>
         </div>
         <button id="chNext" class="arrow" aria-label="Próximo personagem">▶</button>
@@ -68,7 +70,7 @@
         <div><kbd>MOUSE</kbd> câmera</div>
         <div><kbd>ESPAÇO</kbd> pular</div>
         <div><kbd>SHIFT</kbd> correr</div>
-        <div><kbd>R</kbd> checkpoint</div>
+        <div><kbd>R</kbd> sound system</div>
         <div><kbd>M</kbd> som · <kbd>ESC</kbd> pausa</div>
       </div>
       <div class="controls mob">
@@ -90,8 +92,10 @@
       <button id="btnMute" class="ic">🔊</button>
       <button id="btnPauseT" class="ic">II</button>
     </div>
+    <div id="hudWord" class="word hud"></div>
     <div id="toast"></div>
   </div>
+  <div id="bigLetter"></div>
 
   <div id="touch">
     <div id="stick"><div id="knob"></div></div>
@@ -112,6 +116,8 @@
       <div class="stripe"><i></i><i></i><i></i></div>
       <h2>CHEGOU!</h2>
       <div id="fFase" class="ffase"></div>
+      <div id="fStory" class="fstory"></div>
+      <div id="fLetters" class="fletters"></div>
       <div id="fRank" class="rank">S</div>
       <div class="stats">
         <div><span>TEMPO</span><b id="fTime">0</b></div>
@@ -162,6 +168,11 @@
   </div>
 
   <div id="countdown"></div>
+
+  <div id="story" class="story">
+    <div id="storyText" class="storytext"></div>
+    <div class="storyskip">toque ou aperte qualquer tecla</div>
+  </div>
 
   <script type="module" src="js/main.js"></script>
 </body>

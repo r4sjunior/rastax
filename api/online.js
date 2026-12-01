@@ -21,7 +21,7 @@ const STALE = 45000;          // jogador some se ficar 45 s sem poll (celular le
 const START_DELAY = 6000;     // contagem regressiva
 const ROOM = (c) => `rastax:room:${c}`;
 const INBOX = (c, p) => `rastax:sig:${c}:${p}`;
-const FASES = 20;
+const FASES = 21;             // 20 fases + bônus Alto Dourado (o cliente só deixa o dono escolher se tiver liberado)
 
 let redis = null;
 function db() {

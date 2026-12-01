@@ -46,6 +46,8 @@ export class Player {
 
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
+    this.ext = new THREE.Vector3(); // vento da fase (m/s), soma ao movimento sem mudar a velocidade do rasta
+    this.gScale = 1;                // gravidade da fase (bônus: mais leve)
     this.yaw = 0;
     this.state = 'move';
     this.ground = null;
@@ -221,7 +223,8 @@ export class Player {
     const top = sprint ? PHYS.SPRINT : PHYS.RUN;
     const wasGround = !!this.lastGround;
 
-    const acc = wasGround ? 48 : 15;
+    // telhado molhado/calha: quase sem atrito
+    const acc = wasGround ? (this.lastGround.slip ? 6 : 48) : 15;
     let dvx = mx * top - this.vel.x, dvz = mz * top - this.vel.z;
     const dl = Math.hypot(dvx, dvz), md = acc * dt;
     if (dl > md) { dvx *= md / dl; dvz *= md / dl; }
@@ -235,19 +238,25 @@ export class Player {
       this.lastGround = null;
       this.ev.push({ type: 'jump' });
     }
-    let g = this.vel.y < 0 ? G * 1.22 : G;
+    let g = (this.vel.y < 0 ? G * 1.22 : G) * this.gScale;
     if (this.jumped && !inp.jump && this.vel.y > 0) g *= 2.1; // pulo curto se soltar cedo
     this.vel.y = Math.max(this.vel.y - g * dt, -40);
 
     const hits = [];
+    // empurrões de fora: vento e a calha que arrasta para a frente
+    let ex = this.ext.x, ez = this.ext.z;
+    const push = this.lastGround && this.lastGround.push;
+    if (push) { ex += push.x; ez += push.z; }
     this.ground = null;
     const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
     const h = dt / steps;
     for (let i = 0; i < steps; i++) {
-      this.moveAxis(0, this.vel.x * h, boxes, hits, wasGround);
-      this.moveAxis(2, this.vel.z * h, boxes, hits, wasGround);
+      this.moveAxis(0, (this.vel.x + ex) * h, boxes, hits, wasGround);
+      this.moveAxis(2, (this.vel.z + ez) * h, boxes, hits, wasGround);
       this.moveAxis(1, this.vel.y * h, boxes, hits, wasGround);
     }
+    // saiu da calha embalado: leva o impulso para o pulo
+    if (push && !this.ground && this.vel.y > 0) { this.vel.x += push.x * 0.8; this.vel.z += push.z * 0.8; }
     if (!this.ground && this.vel.y <= 0) {
       const b = this.probe(boxes, wasGround ? 0.12 : 0.03);
       if (b) { this.pos.y = b.max.y; this.ground = b; this.vel.y = 0; }
@@ -262,7 +271,7 @@ export class Player {
       this.jumped = false;
       this.lastGroundY = this.pos.y;
       if (this.ground.type === 'bounce') {
-        this.vel.y = PHYS.BOUNCE; this.ev.push({ type: 'bounce', box: this.ground });
+        this.vel.y = this.ground.power || PHYS.BOUNCE; this.ev.push({ type: 'bounce', box: this.ground });
         this.ground = null; this.jumped = false;
       }
     } else {

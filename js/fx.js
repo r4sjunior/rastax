@@ -96,7 +96,7 @@ export class FX {
     for (let i = 0; i < this.M; i++) {
       let x = this.mp[i * 3], y = this.mp[i * 3 + 1], z = this.mp[i * 3 + 2];
       x += Math.sin(this.t * 0.3 + i) * 0.15 * dt + 0.3 * dt;
-      y += Math.cos(this.t * 0.5 + i * 1.3) * 0.12 * dt;
+      y += Math.cos(this.t * 0.5 + i * 1.3) * 0.12 * dt + (this.moteRise || 0) * dt;
       const wx = ((x - camPos.x + W / 2) % W + W) % W - W / 2 + camPos.x;
       const wy = ((y - camPos.y + Hh / 2) % Hh + Hh) % Hh - Hh / 2 + camPos.y;
       const wz = ((z - camPos.z + W / 2) % W + W) % W - W / 2 + camPos.z;

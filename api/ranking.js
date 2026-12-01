@@ -2,16 +2,20 @@
 // GET  /api/ranking[?fase=N]  → { top: [...], config: { publishableKey } }
 // POST /api/ranking[?fase=N]  → envia um tempo (requer sessão Clerk no header Authorization: Bearer <token>)
 // A fase 1 usa as chaves antigas (o ranking de antes continua valendo); as outras têm sufixo :fN.
+// Fases refeitas (história, desafios e bônus) usam ids novos 101–121 (sufixo :f101…:f121), então os tempos
+// antigos (1–20) ficam guardados sem se misturar com os percursos novos.
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { Redis } from '@upstash/redis';
 
-const FASES = 20;
+const FASES = 20;      // ids antigos
+const FASES_V2 = 21;   // ids novos: 101–120 (fases) e 121 (bônus Alto Dourado)
 const sfx = (f) => (f > 1 ? `:f${f}` : '');
 const BOARD = (f) => `rastax:rank:v1${sfx(f)}`;            // ZSET: membro = userId, score = tempo (menor é melhor)
 const USER = (id, f) => `rastax:user:${id}${sfx(f)}`;      // HASH com nome, avatar e detalhes da melhor corrida
 function faseOf(request, body) {
   const q = Number(new URL(request.url).searchParams.get('fase'));
   const n = Math.round(Number(body?.fase) || q || 1);
+  if (n >= 101 && n <= 100 + FASES_V2) return n;
   return Math.min(FASES, Math.max(1, n));
 }
 const LIMIT = (id) => `rastax:rl:${id}`;   // trava anti-spam

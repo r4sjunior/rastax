@@ -8,7 +8,10 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures } from './textures.js';
 import { createSky, setSkyTheme } from './sky.js';
 import { buildLevel, BASE } from './level.js';
-import { LEVELS, THEMES, stars } from './levels.js';
+import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX } from './levels.js';
+import { STORY, WORD } from './story.js';
+import { CHARACTERS } from './characters.js';
+import { Weather } from './weather.js';
 import { Online } from './online.js';
 import { Player, PHYS, angDiff } from './player.js';
 import { Input } from './input.js';
@@ -87,6 +90,24 @@ const ray = new THREE.Raycaster();
 let best = null;
 let T = null;
 const online = new Online();
+let weather = null;
+let flashT = 0;
+
+// ---------- progresso: letras do nome CRYPTORASTAS (localStorage, sempre em try/catch) ----------
+const LETTERS_KEY = 'rastax.letras', SEEN_KEY = 'rastax.visto';
+function loadLetters() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LETTERS_KEY) || '[]');
+    return new Set(Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n >= 0 && n < WORD.length) : []);
+  } catch { return new Set(); }
+}
+function saveLetters() { try { localStorage.setItem(LETTERS_KEY, JSON.stringify([...letterSet].sort((a, b) => a - b))); } catch { /* sem storage: vale só nesta sessão */ } }
+let letterSet = loadLetters();
+const pending = new Set(); // letras pegas nesta corrida: só contam ao terminar a fase
+const bonusUnlocked = () => letterSet.size >= WORD.length;
+let seen = {};
+try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch { seen = {}; }
+function markSeen(k) { seen[k] = 1; try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* ok */ } }
 
 // ---------- fases ----------
 const customSeed = params.has('seed') ? Number(params.get('seed')) || 7 : 0; // ?seed=N: cidade avulsa, fora do ranking
@@ -94,10 +115,12 @@ let faseIdx = 0;
 {
   let f = Number(params.get('fase'));
   if (!f) { try { f = Number(localStorage.getItem('rastax.fase')); } catch { f = 0; } }
-  if (f >= 1 && f <= LEVELS.length) faseIdx = f - 1;
+  const i = LEVELS.findIndex((l) => l.n === f);
+  if (i >= 0 && (i !== BONUS_INDEX || bonusUnlocked())) faseIdx = i;
 }
-const bestKey = (n) => (n === 1 ? 'rastax.best' : `rastax.best.f${n}`);
-function loadBest(n) { try { return JSON.parse(localStorage.getItem(bestKey(n)) || 'null'); } catch { return null; } }
+// recorde local por fase (chaves novas; as das fases antigas ficam guardadas)
+const bestKey = (rankId) => `rastax.best.r${rankId}`;
+function loadBest(rankId) { try { return JSON.parse(localStorage.getItem(bestKey(rankId)) || 'null'); } catch { return null; } }
 // tempo-alvo do rank S: proporcional ao comprimento do percurso (fase 1 ≈ 150 s)
 const PAR_PER_M = 150 / 595;
 function applyTheme(th) {
@@ -113,27 +136,49 @@ function applyTheme(th) {
   scene.environment = pmrem.fromScene(envScene, 0.04).texture;
   if (old) old.dispose();
 }
+// só a luz e o céu (sem refazer o mapa de ambiente): usado no amanhecer da fase 6
+function applyThemeLite(th) {
+  setSkyTheme(sky, th);
+  sunDir.fromArray(th.sunDir).normalize();
+  scene.fog.color.setHex(th.fog); scene.fog.near = th.fogNear; scene.fog.far = th.fogFar;
+  sun.color.setHex(th.sun); sun.intensity = th.sunInt;
+  hemi.color.setHex(th.hemiSky); hemi.groundColor.setHex(th.hemiGround); hemi.intensity = th.hemiInt;
+  rim.color.setHex(th.rim);
+  baseExposure = th.exposure;
+}
+let baseExposure = 1, dawnK = -1, dawnAcc = 0;
 function loadFase(i) {
   faseIdx = i;
   const lv = LEVELS[i];
   const th = THEMES[lv.theme];
   if (level) level.dispose();
-  level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : { seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th });
-  level.par = Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
+  level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : {
+    seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th, palette: lv.paleta, metal: lv.metal, rise: lv.subida, float: lv.flutuante,
+    gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: letterSet,
+  });
+  level.par = lv.tempoAlvo || Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
+  level.lettersOff = online.active;
+  level.onFlash = () => { flashT = 1; setTimeout(() => { if (state !== 'loading') audio.thunderSfx(); }, 350 + Math.random() * 500); };
   applyTheme(th);
+  baseExposure = th.exposure; dawnK = -1;
+  if (weather) weather.set(lv.clima);
+  if (player) player.gScale = lv.gravidade || 1;
   $('cpTotal').textContent = level.checkpoints.length;
   $('seedTotal').textContent = level.seeds.length;
-  best = loadBest(lv.n);
-  Rank.setFase(lv.n);
+  best = loadBest(lv.rankId);
+  Rank.setFase(lv.rankId);
   try { localStorage.setItem('rastax.fase', String(lv.n)); } catch { /* sem storage */ }
   if (player) resetRun();
   drawFasePicker();
+  drawWords();
 }
 let faseTimer = 0;
 function selectFase(i) {
   if (state !== 'title' && state !== 'finish') return;
   if (online.active && !online.isHost) return;
   i = (i + LEVELS.length) % LEVELS.length;
+  // no online o dono só escolhe a bônus se já liberou
+  if (online.active && i === BONUS_INDEX && !bonusUnlocked()) i = i > faseIdx ? 0 : i - 1;
   faseIdx = i;
   drawFasePicker(true);
   clearTimeout(faseTimer);
@@ -141,28 +186,33 @@ function selectFase(i) {
   faseTimer = setTimeout(() => {
     loadFase(i);
     if (state === 'finish') backToTitle();
-    if (online.active && online.isHost) online.setFase(i + 1).catch((e) => toast(e.message));
+    if (online.active && online.isHost) online.setFase(LEVELS[i].n).catch((e) => toast(e.message));
   }, 220);
   audio.click();
 }
+const isLocked = (i = faseIdx) => i === BONUS_INDEX && !bonusUnlocked() && !(online.active && !online.isHost);
 function drawFasePicker(pending = false) {
   const lv = LEVELS[faseIdx];
-  $('faseNum').textContent = `FASE ${String(lv.n).padStart(2, '0')}`;
+  const locked = isLocked();
+  $('faseNum').textContent = lv.label;
   $('faseStars').textContent = '★'.repeat(stars(lv)) + '☆'.repeat(5 - stars(lv));
-  $('faseName').textContent = customSeed ? `Cidade ${customSeed}` : lv.name;
-  const b = loadBest(lv.n);
-  $('faseBest').textContent = b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name;
-  $('tagLine').textContent = `PARKOUR NOS TELHADOS · ${THEMES[lv.theme].name.toUpperCase()}`;
+  $('faseName').textContent = customSeed ? `Cidade ${customSeed}` : (locked ? '🔒 ' : '') + lv.name;
+  const b = loadBest(lv.rankId);
+  const got = lv.letras.filter((k) => letterSet.has(k)).length;
+  const lettersTxt = lv.letras.length ? ` · letras ${lv.letras.map((k) => (letterSet.has(k) ? WORD[k] : '_')).join(' ')}` : '';
+  $('faseBest').textContent = locked ? STORY.bonusTrancada : (b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name) + lettersTxt;
+  $('fasePick').classList.toggle('lockedbonus', locked);
+  $('btnPlay').disabled = locked;
+  $('fasePick').classList.toggle('done', lv.letras.length > 0 && got === lv.letras.length);
+  $('tagLine').textContent = lv.story ? `A HISTÓRIA · ${THEMES[lv.theme].name.toUpperCase()}` : lv.bonus ? 'FASE BÔNUS · ALTO DOURADO' : `DESAFIO · ${THEMES[lv.theme].name.toUpperCase()}`;
   $('fasePick').classList.toggle('busy', pending);
-  const locked = online.active && !online.isHost;
-  $('fasePick').classList.toggle('locked', locked);
+  $('fasePick').classList.toggle('locked', online.active && !online.isHost);
   $('bestLine').textContent = '';
 }
 
 // ---------- personagens ----------
 // RASTA 01 é a skin original (ME003); 02–08 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
-const CHARS = [{ id: 'rasta01', name: 'RASTA 01', url: 'assets/rasta.glb' }];
-for (let n = 2; n <= 8; n++) CHARS.push({ id: `rasta0${n}`, name: `RASTA 0${n}`, url: `Personagens/RASTA0${n}/RASTA0${n}.glb` });
+const CHARS = CHARACTERS.map((c) => ({ ...c, name: c.nome }));
 let charIdx = 0;
 {
   let saved = params.get('char');
@@ -203,8 +253,9 @@ async function boot() {
   try { await Promise.race([document.fonts.load('64px Bungee'), new Promise((r) => setTimeout(r, 1800))]); } catch { /* fonte opcional */ }
   T = makeTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   setLoading(0.12, 'Erguendo os prédios…');
-  loadFase(faseIdx);
   fx = new FX(scene, T);
+  weather = new Weather(scene, fx, isTouch);
+  loadFase(faseIdx);
   const prog = (e) => { if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…'); };
   let gltf;
   try { gltf = await loadChar(CHARS[charIdx], prog); } catch (err) {
@@ -213,6 +264,7 @@ async function boot() {
   }
   player = new Player(gltf, scene);
   player.emote = 'vibe';
+  player.gScale = LEVELS[faseIdx].gravidade || 1;
   buildCharThumbs();
   drawCharPicker();
   resetRun();
@@ -220,12 +272,15 @@ async function boot() {
   renderer.compile(scene, camera);
   $('loading').classList.add('hide');
   state = 'title';
-  $('title').classList.add('show');
   drawFasePicker();
+  drawWords();
+  // intro da história: só na primeira vez (pula com qualquer tecla ou toque)
+  if (!seen.intro && !params.has('auto') && !params.get('sala')) showStory(STORY.intro, () => { markSeen('intro'); $('title').classList.add('show'); });
+  else $('title').classList.add('show');
   if (params.has('auto')) startGame();
   preloadAllChars();
   if (params.get('sala')) openOnline(params.get('sala'));
-  window.__rastax = { get player() { return player; }, get level() { return level; }, selectChar, selectFase, loadFase, online, remotes, cam, get state() { return state; }, teleport, startGame, input, audio };
+  window.__rastax = { get player() { return player; }, get level() { return level; }, selectChar, selectFase, loadFase, online, remotes, cam, get state() { return state; }, teleport, startGame, input, audio, get letters() { return letterSet; }, pending, finishRun, LEVELS, get story() { return storyQ; } };
 }
 
 // ---------- seleção de personagem (tela inicial) ----------
@@ -294,6 +349,7 @@ async function preloadAllChars() {
 }
 function drawCharPicker(loading = false) {
   $('chName').textContent = CHARS[charIdx].name;
+  $('chBio').textContent = CHARS[charIdx].bio || '';
   const thumbsEl = $('chThumbs').children;
   for (let i = 0; i < thumbsEl.length; i++) thumbsEl[i].classList.toggle('on', i === charIdx);
   thumbsEl[charIdx]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
@@ -334,6 +390,7 @@ function swapPlayer(gltf) {
   old.mixer.uncacheRoot(old.model);
   scene.remove(old.root);
   player = new Player(gltf, scene);
+  player.gScale = LEVELS[faseIdx].gravidade || 1;
   player.reset(old.pos, old.yaw);
   player.emote = old.emote;
   renderer.compile(scene, camera);
@@ -354,13 +411,18 @@ function backToTitle() {
   state = 'title';
   $('title').classList.add('show');
   for (const r of remotes.values()) { r.player.root.visible = false; r.tag.visible = false; }
+  level.lettersOff = online.active;
   drawFasePicker();
+  drawWords();
   drawLobby();
 }
 
 function resetRun() {
   cpIndex = -1; falls = 0; seedsGot = 0; runTime = 0;
-  level.resetSeeds(); level.resetCPs(); level.resetHints();
+  level.resetSeeds(); level.resetCPs(); level.resetHints(); level.resetDynamic(); level.resetLetters();
+  pending.clear();
+  player.ext.set(0, 0, 0);
+  drawWords();
   player.reset(level.start.pos, level.start.yaw);
   cam.yaw = level.start.yaw; cam.pitch = 0.26;
   cam.target.copy(player.pos).add(new THREE.Vector3(0, 1.45, 0));
@@ -376,9 +438,23 @@ function teleport(i) {
 
 function startGame() {
   if (online.active) return; // na sala quem inicia é o dono, para todos
+  if (storyQ) return;
+  const lv = LEVELS[faseIdx];
+  if (isLocked()) { toast(`🔒 <b>${STORY.bonusTrancada}</b>`, 2.4); return; }
   audio.init();
-  audio.setMusic('race');
+  audio.setMusic(lv.trilha);
+  // fala de abertura da fase: automática só na primeira vez
+  if (!seen['f' + lv.n] && !params.has('auto')) {
+    $('title').classList.remove('show'); $('finish').classList.remove('show');
+    showStory([lv.abertura], () => { markSeen('f' + lv.n); beginPlay(); }, { title: `${lv.label} · ${lv.name}` });
+    return;
+  }
+  beginPlay();
+}
+function beginPlay() {
+  const lv = LEVELS[faseIdx];
   onlineRace = false;
+  level.lettersOff = false;
   $('title').classList.remove('show');
   $('finish').classList.remove('show');
   $('hud').classList.add('show');
@@ -388,7 +464,7 @@ function startGame() {
   cam.yaw = player.yaw; cam.pitch = 0.26;
   player.emote = null;
   state = 'play';
-  toast('Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
+  toast(lv.story && lv.letras.some((k) => !letterSet.has(k)) ? 'Chegue ao <b>PORTAL</b> · procure as <b>letras</b> escondidas' : 'Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
   if (!isTouch && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } }
 }
 
@@ -400,8 +476,9 @@ document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && state === 'play' && !isTouch && !params.has('auto')) setPause(true);
 });
 
-function respawn(countFall) {
-  if (countFall) { falls++; audio.fall(); }
+function respawn(countFall, sound = true) {
+  if (countFall) { falls++; if (sound) audio.fall(); }
+  level.resetDynamic();
   $('fade').classList.add('on');
   respawnT = 0.35;
   setTimeout(() => {
@@ -440,11 +517,29 @@ function finishRun() {
   $('fRank').textContent = rank;
   $('fRank').className = 'rank r' + rank;
   let rec = false;
-  if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem(bestKey(LEVELS[faseIdx].n), JSON.stringify(best)); } catch { /* sem storage */ } }
+  const lv = LEVELS[faseIdx];
+  if (!best || runTime < best.time) { best = { time: runTime, rank }; rec = true; try { localStorage.setItem(bestKey(lv.rankId), JSON.stringify(best)); } catch { /* sem storage */ } }
   $('fBest').textContent = rec ? 'NOVO RECORDE!' : `Recorde: ${fmt(best.time)}`;
-  $('fFase').textContent = `FASE ${String(LEVELS[faseIdx].n).padStart(2, '0')} · ${LEVELS[faseIdx].name}`;
-  $('btnNext').hidden = wasOnline || faseIdx >= LEVELS.length - 1;
-  sendRun({ time: runTime, seeds: seedsGot, rank, fase: LEVELS[faseIdx].n });
+  $('fFase').textContent = `${lv.label} · ${lv.name}`;
+  // letras: só contam agora, ao terminar a fase (e nunca no online)
+  const before = letterSet.size;
+  if (!wasOnline) for (const k of pending) letterSet.add(k);
+  pending.clear();
+  if (letterSet.size !== before) saveLetters();
+  const completed = before < WORD.length && letterSet.size === WORD.length;
+  $('fStory').textContent = lv.fim || '';
+  $('fLetters').innerHTML = !wasOnline && lv.letras.length ? lv.letras.map((k) => `<span class="${letterSet.has(k) ? 'got' : 'miss'}">${letterSet.has(k) ? WORD[k] : '?'}</span>`).join('') : '';
+  const next = faseIdx + 1;
+  $('btnNext').hidden = wasOnline || next >= LEVELS.length || (next === BONUS_INDEX && !bonusUnlocked());
+  sendRun({ time: runTime, seeds: seedsGot, rank, fase: lv.rankId });
+  drawWords();
+  drawFasePicker();
+  // palavra completa e final da fase 6: telas especiais por cima do CHEGOU!
+  const after = [];
+  if (!wasOnline && lv.n === 6 && !seen.final6) after.push(() => showStory([STORY.finalFase6], () => { markSeen('final6'); runAfter(); }));
+  if (completed) after.push(() => { audio.wordComplete(); setTimeout(() => audio.unlock(), 1300); showStory(STORY.palavraCompleta, runAfter, { word: true }); });
+  const runAfter = () => { const f = after.shift(); if (f) f(); };
+  if (after.length) setTimeout(runAfter, 1700);
   $('hud').classList.remove('show');
   document.body.classList.remove('playing');
   setTimeout(() => $('finish').classList.add('show'), 900);
@@ -525,7 +620,7 @@ function handleEvents() {
       if (e.air > 0.25) { audio.land(p); fx.puff(player.pos, 4 + Math.round(p * 8), 0.7 + p, 1.5 + p * 2); cam.shake = Math.max(cam.shake, p * 0.9); }
     } else if (e.type === 'step') { audio.footstep(); if (player.hs > PHYS.RUN + 1) fx.puff(player.pos, 1, 0.4, 0.6); }
     else if (e.type === 'climb') audio.climb();
-    else if (e.type === 'bounce') { audio.bounce(); level.bouncePad(e.box); fx.burst(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), new THREE.Color(0.3, 2.8, 0.9), 30, 5); cam.shake = 0.5; }
+    else if (e.type === 'bounce') { if (e.box.power) audio.trampoline(); else audio.bounce(); level.bouncePad(e.box); fx.burst(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), new THREE.Color(0.3, 2.8, 0.9), 30, 5); cam.shake = 0.5; }
   }
   player.ev.length = 0;
 }
@@ -540,8 +635,37 @@ function play(dt) {
   gameTime += dt;
   runTime = onlineRace ? Math.max(0, (online.serverNow() - raceStartAt) / 1000) : runTime + dt;
   level.update(dt, gameTime);
+  player.ext.copy(level.windAt(player.pos, gameTime));
   player.update(dt, inp, cam.yaw, level.boxes);
   handleEvents();
+  if (player.ground && level.stepOn(player.ground)) audio.tileBreak();
+  // perigos: drone (cone de luz) ou laser ligado devolvem ao último sound system
+  if (respawnT <= 0) {
+    const hz = level.hazardAt(player.pos);
+    if (hz) {
+      if (hz.type === 'laser') audio.laserZap(); else audio.droneAlert();
+      fx.burst(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), hz.type === 'laser' ? new THREE.Color(3, 0.3, 0.3) : new THREE.Color(3, 2.6, 1), 30, 5);
+      toast(STORY.pego, 2, 'hint');
+      cam.shake = 0.6;
+      respawn(true, false);
+    }
+  }
+  const ring = level.ringAt(player.pos);
+  if (ring) {
+    player.vel.addScaledVector(ring.dir, 11); player.vel.y = Math.max(player.vel.y, 9);
+    audio.bounce(); fx.burst(ring.pos, new THREE.Color(3, 2.4, 0.6), 30, 5); cam.shake = 0.3;
+  }
+  // letras do nome (só no modo solo)
+  if (!onlineRace) for (const L of level.letters) {
+    if (L.got || L.taken) continue;
+    if (L.pos.distanceToSquared(pc.copy(player.pos).setY(player.pos.y + 0.9)) < 1.6 * 1.6) {
+      L.got = true; pending.add(L.idx);
+      audio.letter();
+      fx.burst(L.pos, new THREE.Color(3, 2.4, 0.4), 50, 6);
+      bigLetter(L.ch);
+      drawWords();
+    }
+  }
   if (onlineRace) sendMyState(dt);
 
   pc.copy(player.pos); pc.y += 0.95;
@@ -589,15 +713,17 @@ renderer.setAnimationLoop(() => {
   if (state === 'loading') return;
   worldTime += dt;
   sky.material.uniforms.time.value = worldTime;
-  if (state === 'play') play(dt);
+  if (storyQ) tickStory(dt);
+  if (state === 'play' && !storyQ) play(dt);
   else {
     const inp = input.poll();
+    if (storyQ) { if (inp.jumpPressed || inp.pause) advanceStory(); inp.x = inp.y = 0; }
     if (state === 'pause' && inp.pause) setPause(false);
     // ←/→ trocam o personagem e ↑/↓ a fase na tela inicial (teclado ou controle)
-    const dir = state === 'title' && Math.abs(inp.x) > 0.6 ? Math.sign(inp.x) : 0;
+    const dir = state === 'title' && !storyQ && Math.abs(inp.x) > 0.6 ? Math.sign(inp.x) : 0;
     if (dir && dir !== pickDir && !uiBusyNow()) selectChar(charIdx + dir);
     pickDir = dir;
-    const dirY = state === 'title' && Math.abs(inp.y) > 0.6 ? Math.sign(inp.y) : 0;
+    const dirY = state === 'title' && !storyQ && Math.abs(inp.y) > 0.6 ? Math.sign(inp.y) : 0;
     if (dirY && dirY !== pickDirY && !uiBusyNow()) selectFase(faseIdx - dirY);
     pickDirY = dirY;
     if (state === 'countdown') tickCountdown();
@@ -609,8 +735,10 @@ renderer.setAnimationLoop(() => {
   if (state !== 'pause') {
     player.animate(dt);
     fx.update(dt, camera.position);
+    weather.update(dt, camera.position);
   }
   updateCamera(dt);
+  updateSkyFx(dt);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   composer.render();
 });
@@ -636,7 +764,7 @@ function drawBoard() {
 }
 function openRank() {
   audio.click();
-  $('rankTitle').textContent = `TOP 10 · FASE ${String(LEVELS[faseIdx].n).padStart(2, '0')}`;
+  $('rankTitle').textContent = `TOP 10 · ${LEVELS[faseIdx].label}`;
   $('rankPanel').classList.add('show');
   drawBoard();
   Rank.refreshTop().then(drawBoard);
@@ -676,7 +804,7 @@ $('btnChar').addEventListener('click', backToTitle);
 $('btnResume').addEventListener('click', () => setPause(false));
 $('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
 $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
-$('btnNext').addEventListener('click', () => { audio.click(); loadFase(Math.min(LEVELS.length - 1, faseIdx + 1)); state = 'title'; startGame(); });
+$('btnNext').addEventListener('click', () => { if (storyQ) return; audio.click(); loadFase(Math.min(LEVELS.length - 1, faseIdx + 1)); state = 'title'; startGame(); });
 $('faPrev').addEventListener('click', () => selectFase(faseIdx - 1));
 $('faNext').addEventListener('click', () => selectFase(faseIdx + 1));
 $('btnOnline').addEventListener('click', () => openOnline());
@@ -695,9 +823,81 @@ $('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(
 $('btnPauseT').addEventListener('click', () => setPause(true));
 addEventListener('keydown', (e) => {
   if (uiBusy(e)) { if (e.code === 'Escape') $('rankPanel').classList.remove('show'); return; }
+  if (storyQ) { if (storyQ.t > 0.3) advanceStory(); e.preventDefault(); return; }
   if (state === 'title' && !online.active && !uiBusyNow() && (e.code === 'Enter' || e.code === 'Space')) startGame();
   else if (state === 'finish' && e.code === 'Enter' && $('finish').classList.contains('show')) startGame();
 });
+
+// ---------- narrativa (telas com fade; pulam com qualquer tecla, toque ou botão) ----------
+let storyQ = null;
+function showStory(lines, done, opt = {}) {
+  storyQ = { lines, i: 0, done, t: 0, opt };
+  $('story').classList.toggle('word', !!opt.word);
+  $('story').classList.add('show');
+  input.enabled = false;
+  renderStory();
+}
+function renderStory() {
+  const q = storyQ, el = $('storyText');
+  el.classList.remove('in'); void el.offsetWidth;
+  el.innerHTML = (q.opt.title ? `<small>${esc(q.opt.title)}</small>` : '') + (q.opt.word && q.i === 0 ? wordHtml(true) : '') + `<span>${esc(q.lines[q.i])}</span>`;
+  el.classList.add('in');
+  q.t = 0;
+}
+function advanceStory() {
+  const q = storyQ;
+  if (!q || q.t < 0.3) return;
+  q.i++;
+  audio.click();
+  if (q.i < q.lines.length) { renderStory(); return; }
+  storyQ = null;
+  $('story').classList.remove('show');
+  if (q.done) q.done();
+}
+function tickStory(dt) {
+  storyQ.t += dt;
+  if (storyQ.t > 5.5) { storyQ.t = 1; advanceStory(); } // segue sozinho se ninguém tocar
+}
+$('story').addEventListener('pointerdown', (e) => { e.preventDefault(); audio.init(); advanceStory(); });
+
+// letra grande no centro (~1 s)
+function bigLetter(ch) {
+  const el = $('bigLetter');
+  el.textContent = ch;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+}
+
+// palavra CRYPTORASTAS: acesa (salva), piscando (pega nesta corrida) ou apagada
+function wordHtml(all = false) {
+  return `<span class="wordrow">${[...WORD].map((c, i) => `<i class="${all || letterSet.has(i) ? 'on' : pending.has(i) ? 'pend' : ''}">${c}</i>`).join('')}</span>`;
+}
+function drawWords() {
+  if (!$('hudWord')) return;
+  $('hudWord').innerHTML = wordHtml();
+  $('hudWord').hidden = onlineRace || online.active;
+  $('menuWord').innerHTML = wordHtml() + `<b>${letterSet.size}/${WORD.length}</b>`;
+}
+
+// relâmpago (clarão + trovão) e o céu da fase 6 indo da madrugada ao amanhecer
+function updateSkyFx(dt) {
+  const lv = LEVELS[faseIdx];
+  if (lv.ceuFinal && (state === 'play' || state === 'title' || state === 'finish')) {
+    dawnAcc += dt;
+    if (dawnAcc > 0.25) {
+      dawnAcc = 0;
+      // progresso pelo ponto do percurso mais perto do jogador
+      const pts = level.pathPts;
+      let bi = 0, bd = Infinity;
+      for (let i = 0; i < pts.length; i += 2) { const d = (pts[i].x - player.pos.x) ** 2 + (pts[i].z - player.pos.z) ** 2; if (d < bd) { bd = d; bi = i; } }
+      const k = state === 'finish' ? 1 : Math.min(1, bi / Math.max(1, pts.length - 1));
+      if (Math.abs(k - dawnK) > 0.01) { dawnK = dawnK < 0 ? k : dawnK + (k - dawnK) * 0.35; applyThemeLite(mixTheme(THEMES[lv.ceu], THEMES[lv.ceuFinal], dawnK)); }
+    }
+  }
+  flashT = Math.max(0, flashT - dt * 2.2);
+  const f = level.flash || 0;
+  renderer.toneMappingExposure = baseExposure * (1 + Math.max(f, flashT) * 1.4);
+}
+const faseIndexOf = (n) => Math.max(0, LEVELS.findIndex((l) => l.n === n));
 
 // ---------- modo online ----------
 const remotes = new Map();   // pid → { player, tag, char, snaps, delay, fin, cp, name }
@@ -754,7 +954,9 @@ online.onRoom = (room) => {
   document.body.classList.toggle('inroom', !!room);
   if (!room) { clearRemotes(); drawLobby(); drawFasePicker(); return; }
   // quem não é o dono segue a fase escolhida na sala
-  if (!online.isHost && room.fase !== LEVELS[faseIdx].n && (state === 'title' || state === 'finish')) loadFase(room.fase - 1);
+  if (!online.isHost && room.fase !== LEVELS[faseIdx].n && (state === 'title' || state === 'finish')) loadFase(faseIndexOf(room.fase));
+  if (level) level.lettersOff = true;
+  drawWords();
   // saiu alguém: tira o boneco
   for (const id of [...remotes.keys()]) if (!room.players.some((p) => p.id === id)) { const r = remotes.get(id); scene.remove(r.player.root); scene.remove(r.tag); remotes.delete(id); }
   for (const p of room.players) { const r = remotes.get(p.id); if (r && p.finish != null && r.fin == null) remoteFinished(p.id, p.finish); }
@@ -795,8 +997,8 @@ function drawLobby() {
     const img = thumbs[ci] ? `<img src="${thumbs[ci]}" alt="">` : '<i class="noav"></i>';
     return `<li class="${p.id === online.pid ? 'me' : ''}">${img}<span class="nm">${esc(p.name)}${p.host ? ' 👑' : ''}</span><span class="rk">${ch.name}</span></li>`;
   }).join('') + (room.players.length < 5 ? `<li class="empty">${5 - room.players.length} vaga(s) — código <b>${room.code}</b></li>` : '');
-  const lv = LEVELS[room.fase - 1];
-  $('lobFase').innerHTML = `FASE ${String(lv.n).padStart(2, '0')} · <b>${esc(lv.name)}</b>`;
+  const lv = LEVELS[faseIndexOf(room.fase)];
+  $('lobFase').innerHTML = `${lv.label} · <b>${esc(lv.name)}</b>`;
   const racing = room.status === 'race';
   $('btnStart').hidden = !online.isHost;
   $('btnStart').disabled = racing;
@@ -852,7 +1054,8 @@ function nameTag(name) {
 
 async function beginOnlineRace(room) {
   raceId = room.race; raceStartAt = room.startAt; myFinish = null; lastCount = 99;
-  if (room.fase !== LEVELS[faseIdx].n) loadFase(room.fase - 1);
+  if (room.fase !== LEVELS[faseIdx].n) loadFase(faseIndexOf(room.fase));
+  level.lettersOff = true;
   $('title').classList.remove('show'); $('finish').classList.remove('show'); $('pause').classList.remove('show'); $('onlinePanel').classList.remove('show');
   $('lobby').classList.remove('show');
   resetRun();
@@ -866,7 +1069,7 @@ async function beginOnlineRace(room) {
   input.enabled = true;
   $('hud').classList.add('show');
   document.body.classList.add('playing');
-  audio.init(); audio.setMusic('race');
+  audio.init(); audio.setMusic(LEVELS[faseIdx].trilha);
   // bonecos dos outros, já nas posições de largada
   for (const p of room.players) {
     if (p.id === online.pid) continue;
