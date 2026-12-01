@@ -157,6 +157,48 @@ for (let t = 0; t < nTri; t++) {
   triPart[t] = w.indexOf(Math.max(...w));
 }
 
+// ---------- membros pela geometria ----------
+// Alguns skins do Tripo (03, 04) põem o peso do antebraço/canela no osso vizinho: no R15 rígido a
+// mão e a canela se soltam e a malha rasga ao animar. Dentro de cada cadeia (braço, perna) o membro
+// sai da posição ao longo dos ossos (cotovelo, punho, joelho, tornozelo), e o tronco que desce
+// abaixo do meio da coxa vira perna. (GEO=0 desliga.)
+if (process.env.GEO !== '0') {
+  const idx = (p) => PARTS.indexOf(p);
+  const proj = (c, a, b) => { const ab = sub(b, a); return dot(sub(c, a), ab) / dot(ab, ab); };
+  let moved = 0;
+  for (let t = 0; t < nTri; t++) {
+    const c = [0, 1, 2].map((a) => (vtx[vi(t, 0)].P[a] + vtx[vi(t, 1)].P[a] + vtx[vi(t, 2)].P[a]) / 3);
+    const p = PARTS[triPart[t]];
+    let np = p;
+    if (p === 'LowerTorso') {
+      const L = jointPos.LeftUpperLeg, R = jointPos.RightUpperLeg;
+      const midY = (L[1] + jointPos.LeftLowerLeg[1]) / 2;
+      if (c[1] < midY) np = 'LeftUpperLeg';
+    }
+    // perna: o lado sai da posição (há skins com a coxa de um lado pesando no osso do outro)
+    if (/Leg$|Foot$/.test(np)) {
+      const L = jointPos.LeftUpperLeg, R = jointPos.RightUpperLeg;
+      const side = Math.abs(c[0] - L[0]) < Math.abs(c[0] - R[0]) ? 'Left' : 'Right';
+      np = np.replace(/^(Left|Right)/, side);
+    }
+    for (const side of ['Left', 'Right']) {
+      const arm = [side + 'UpperArm', side + 'LowerArm', side + 'Hand'];
+      if (arm.includes(np)) {
+        const S = jointPos[arm[0]], E = jointPos[arm[1]], W = jointPos[arm[2]];
+        np = proj(c, S, E) < 1 ? arm[0] : proj(c, E, W) < 1 ? arm[1] : arm[2];
+      }
+      const leg = [side + 'UpperLeg', side + 'LowerLeg', side + 'Foot'];
+      if (leg.includes(np)) {
+        const K = jointPos[leg[1]], A = jointPos[leg[2]];
+        np = c[1] > K[1] ? leg[0] : c[1] > A[1] ? leg[1] : leg[2];
+      }
+    }
+    if (np !== p) { triPart[t] = idx(np); moved++; }
+  }
+  const h = {}; triPart.forEach((p) => (h[PARTS[p]] = (h[PARTS[p]] || 0) + 1));
+  console.log('geometria:', moved, 'triângulos trocados |', PARTS.map((p) => `${p}=${h[p] || 0}`).join(' '));
+}
+
 // ---------- frente para −Z: o pé fica à frente do tornozelo ----------
 let fz = 0, fc = 0;
 for (let t = 0; t < nTri; t++) {
