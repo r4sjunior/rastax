@@ -64,7 +64,8 @@ export class Player {
 
   // ---------- animações ----------
   // RASTA 01 (ME003): skin Tripo/Mixamo + clipes VoxEdit retargetados + 'tripo_climb' com root motion.
-  // RASTA 02–09: avatares VoxEdit nativos (quadril 'Hip'), mesmos nomes de clipes, sem 'tripo_climb'.
+  // RASTA 02–08: 05 ainda é VoxEdit nativo (quadril 'Hip'); 02, 03, 04, 06, 07 e 08 usam skin Tripo/Mixamo
+  // como o 01 (com fumaça animada em ossos Smoke_*). Todos têm os mesmos nomes de clipes, sem 'tripo_climb'.
   buildClips(anims) {
     const isHips = (t) => /Hips?\.position$/.test(t.name);
     const mk = (t, times, values) => new t.constructor(t.name, times, values);
