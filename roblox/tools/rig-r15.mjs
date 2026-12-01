@@ -149,6 +149,15 @@ const jointPos0 = Object.fromEntries(PARTS.map((p) => [p, jointPos[p].slice()]))
 // cada membro guarda um transform rígido (pivô antigo → pivô novo, rotação)
 const segXf = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
 const segRot = Object.fromEntries(PARTS.map((p) => [p, (v) => v]));
+// HEAD_YAW=graus: gira a cabeça em torno do pescoço (modelo cuja cabeça fica torta na pose de repouso)
+{
+  const hy = +(process.env.HEAD_YAW || 0) * Math.PI / 180;
+  if (hy) {
+    const c = Math.cos(hy), s = Math.sin(hy), J = jointPos.Head.slice();
+    const R = (v) => [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+    segXf.Head = (v) => add(J, R(sub(v, J))); segRot.Head = R;
+  }
+}
 for (const side of ['Left', 'Right']) {
   const S = jointPos[side + 'UpperArm'], E = jointPos[side + 'LowerArm'], W = jointPos[side + 'Hand'];
   const RU = rotFromTo(sub(E, S), [0, -1, 0]);
@@ -307,12 +316,18 @@ const info = { height: HEIGHT, parts: {}, joints: {} };
 // brasa (cigarro/cachimbo): no Roblox vira luz + fumaça de partículas presas à cabeça
 if (emberV.length) {
   const c = [0, 1, 2].map((a) => emberV.reduce((s, i) => s + vtx[i].P[a], 0) / emberV.length);
-  info.fx = { ember: fin(c).map((v) => +v.toFixed(4)) };
+  info.fx = { ember: fin(segXf.Head(c)).map((v) => +v.toFixed(4)) };
 }
 let tris = 0;
 for (const p of PARTS) {
   const g = parts[p];
   if (!g.pos.length) throw new Error('membro vazio: ' + p);
+  // dupla face: Tripo tem trechos com a face virada para dentro (o web usa DoubleSide; o MeshPart não).
+  // Cada triângulo ganha uma cópia invertida com a normal oposta, então fica fechado e iluminado dos dois lados.
+  for (const k of ['pos', 'nrm', 'uv', 'col']) {
+    const a = g[k]; if (!a.length) continue; const n = a.length;
+    for (let i = 0; i < n; i += 3) a.push(...[a[i], a[i + 2], a[i + 1]].map((v) => (k === 'nrm' ? v.map((x) => -x) : v)));
+  }
   const acc = (type, arr) => out.createAccessor().setType(type).setArray(new Float32Array(arr.flat())).setBuffer(buf);
   const pr = out.createPrimitive().setAttribute('POSITION', acc('VEC3', g.pos)).setAttribute('NORMAL', acc('VEC3', g.nrm)).setMaterial(mat);
   if (g.uv.length) pr.setAttribute('TEXCOORD_0', acc('VEC2', g.uv));
