@@ -2,8 +2,8 @@
 // (mudo, pausa e volume continuam valendo). Se o Audius não responder, o jogo volta para a música
 // gerada em tempo real (audio.js). Forçar a música gerada: ?musica=gerada
 //
-// Menu: o tema oficial ("Welcome the Crypto"). Corrida: as outras faixas em ordem aleatória,
-// seguindo de uma fase para a outra sem recomeçar.
+// Menu: o tema oficial ("Welcome the Crypto"). Cada fase tem a sua faixa (js/levels/musicas.js),
+// tocando em repetição. Se a faixa da fase sumir da playlist, entra outra ao acaso.
 const API = 'https://api.audius.co/v1';
 const APP = 'RASTAX';
 const PLAYLIST = { handle: 'digitaldubs', slug: 'cryptorastas-family-playlist' };
@@ -38,6 +38,7 @@ export class AudiusMusic {
     this.active = false;     // tocando pelo Audius
     this.failed = false;     // desistiu: o jogo usa a música gerada
     this.mode = 'menu';
+    this.song = null;        // id da faixa da fase (Audius)
     this.decks = [this.makeDeck(), this.makeDeck()];
     this.cur = null;
     this.errors = 0;
@@ -45,6 +46,7 @@ export class AudiusMusic {
     this.onFail = () => {};
     this.onTrack = () => {};
     this.ready = loadPlaylist().then((list) => {
+      this.byId = new Map(list.map((t) => [t.id, t]));
       this.theme = list.find((t) => THEME_TITLE.test(t.title)) || list[0];
       this.pool = list.filter((t) => t !== this.theme);
       if (!this.pool.length) this.pool = [this.theme];
@@ -57,19 +59,21 @@ export class AudiusMusic {
     const el = new Audio();
     el.crossOrigin = 'anonymous';
     el.preload = 'auto';
+    el.loop = true; // a faixa da fase (ou o tema do menu) repete até trocar
     const src = this.ctx.createMediaElementSource(el);
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
     src.connect(gain); gain.connect(this.out);
     const deck = { el, gain, track: null };
-    el.addEventListener('ended', () => { if (deck === this.cur) this.play(this.pick()); });
     el.addEventListener('error', () => { if (deck === this.cur) this.trackError(); });
     return deck;
   }
 
-  // menu: tema em repetição · corrida: próxima da sacola embaralhada
+  // menu: tema · fase: a faixa dela (ou, se não existir mais, uma da sacola embaralhada)
   pick() {
     if (this.mode === 'menu') return this.theme;
+    const own = this.song && this.byId.get(this.song);
+    if (own) return own;
     if (!this.bag.length) {
       this.bag = this.pool.slice();
       for (let i = this.bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.bag[i], this.bag[j]] = [this.bag[j], this.bag[i]]; }
@@ -122,13 +126,14 @@ export class AudiusMusic {
     this.onFail(wasActive);
   }
 
-  // troca menu ↔ corrida (a corrida segue a sacola: não recomeça a mesma faixa a cada fase)
-  setMode(mode) {
-    const kind = mode === 'menu' ? 'menu' : 'race';
-    const prev = this.mode === 'menu' ? 'menu' : 'race';
+  // troca de trilha: menu ou a faixa da fase (song = id no Audius)
+  setMode(mode, song = null) {
     this.mode = mode;
-    if (kind === prev || this.failed || !this.theme) return;
-    this.play(this.pick());
+    this.song = song;
+    if (this.failed || !this.theme) return;
+    const next = this.pick();
+    if (this.cur && this.cur.track === next) return; // já está tocando
+    this.play(next);
   }
 
   // ctx suspenso (pausa / aba escondida): os elementos <audio> também param

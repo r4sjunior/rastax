@@ -63,6 +63,7 @@ canvas#c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: bloc
 .stars { letter-spacing: .05em; margin-left: 6px; }
 .faname { font-family: var(--display); font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fabest { font-size: 12px; opacity: .75; min-height: 15px; }
+.fasong { font-size: 11px; font-weight: 600; color: var(--gold); opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 14px; }
 .fasepick.busy .faname { opacity: .55; }
 .fasepick.locked .arrow { visibility: hidden; }
 .fasepick.locked .fainfo::after { content: 'o dono da sala escolhe a fase'; display: block; font-size: 11px; opacity: .6; }

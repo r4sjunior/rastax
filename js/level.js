@@ -42,6 +42,8 @@ export function buildLevel(scene, T, def = 7) {
   const PAL = def.palette || TINTS;
   const TOPMAX = def.rise ? 120 : 42;
   const rnd = mulberry32(seedNum);
+  // murais da fase (palavras da música); sem eles, os murais padrão de T. Os da fase são liberados no dispose.
+  const MURALS = def.murals || T.murals;
   const R = (a, b) => a + (b - a) * rnd();
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
 
@@ -100,7 +102,7 @@ export function buildLevel(scene, T, def = 7) {
   M.tank = new THREE.MeshStandardMaterial({ color: '#94502f', roughness: 0.8, metalness: 0.2 });
   M.wood = new THREE.MeshStandardMaterial({ color: '#9a6330', roughness: 0.85 });
   M.cloth = new THREE.MeshStandardMaterial({ map: T.banner, roughness: 0.9, side: THREE.DoubleSide });
-  T.murals.forEach((m, i) => {
+  MURALS.forEach((m, i) => {
     M['mural' + i] = new THREE.MeshStandardMaterial({ map: m, roughness: 0.9, emissive: 0xffffff, emissiveMap: m, emissiveIntensity: 0.12 });
   });
 
@@ -181,7 +183,7 @@ export function buildLevel(scene, T, def = 7) {
     g.rotateY(Math.atan2(dx * normalSign, dz * normalSign));
     const p = P(along + normalSign * 0.04, lat);
     g.translate(p.x, info.top - 0.6 - w / 4, p.z);
-    add(key ?? 'mural' + Math.floor(rnd() * T.murals.length), g);
+    add(key ?? 'mural' + Math.floor(rnd() * MURALS.length), g);
   }
 
   function clothBanner(x, y, z, yaw) {
@@ -829,7 +831,7 @@ export function buildLevel(scene, T, def = 7) {
       top = Math.max(4, top + R(-0.3, 0.4));
       const s0 = s + gap, c = P(s0 + 1.6, 0);
       const [w, d] = dims(3.2, 2.6);
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.15, d), M['mural' + (i % T.murals.length)]);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.15, d), M['mural' + (i % MURALS.length)]);
       mesh.position.set(c.x, top - 0.075, c.z); mesh.castShadow = true; group.add(mesh);
       add('dark', new THREE.CylinderGeometry(0.1, 0.1, top - 0.4 - BASE, 6).translate(c.x, (top - 0.4 + BASE) / 2, c.z));
       const b = collider(c.x - w / 2, top - 0.15, c.z - d / 2, c.x + w / 2, top, c.z + d / 2);
@@ -1274,6 +1276,7 @@ export function buildLevel(scene, T, def = 7) {
       m.dispose();
     }
     for (const t of texs) t.dispose();
+    if (def.murals) def.murals.forEach((t) => t.dispose()); // murais desta fase
   }
 
   const api = {

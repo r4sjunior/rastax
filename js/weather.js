@@ -10,6 +10,13 @@ const MOTES = {
   digital: { color: [0.3, 2.4, 2.6], size: 0.12, opacity: 0.75, rise: 0.8 },
   amanhecer: { color: [2.6, 1.7, 0.9], size: 0.1, opacity: 0.7, rise: 0.15 },
   ouro: { color: [3.0, 2.3, 0.6], size: 0.16, opacity: 0.9, rise: 0.35 },
+  // climas das músicas
+  sonho: { color: [2.4, 1.4, 2.4], size: 0.12, opacity: 0.7, rise: 0.2 },
+  estranho: { color: [0.8, 2.6, 0.6], size: 0.1, opacity: 0.75, rise: 0.3 },
+  bolhas: { color: [0.6, 1.8, 2.2], size: 0.16, opacity: 0.6, rise: 1.1 },
+  reis: { color: [3.0, 2.4, 0.6], size: 0.1, opacity: 0.85, rise: 0.25 },
+  brasa: { color: [3.0, 1.0, 0.2], size: 0.11, opacity: 0.9, rise: 1.3 },
+  ganja: { color: [1.0, 2.6, 0.8], size: 0.1, opacity: 0.7, rise: 0.15 },
 };
 
 export class Weather {

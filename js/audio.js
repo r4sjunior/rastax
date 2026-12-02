@@ -68,7 +68,7 @@ const TRACKS = {
 };
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; this.ext = null; this.onTrack = () => {}; }
+  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; this.ext = null; this.song = null; this.onTrack = () => {}; }
 
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -102,7 +102,7 @@ export class GameAudio {
     if (!/[?&]musica=gerada/.test(location.search)) {
       try {
         const ext = (this.ext = new AudiusMusic(c, this.music));
-        ext.mode = this.mode;
+        ext.mode = this.mode; ext.song = this.song;
         ext.onActive = () => this.fadeProcedural();
         ext.onFail = (wasPlaying) => { if (!this.liveTracks()) this.startTrack(this.mode, c.currentTime + 0.06, wasPlaying); };
         ext.onTrack = (t) => this.onTrack(t);
@@ -141,14 +141,17 @@ export class GameAudio {
   }
 
   // troca a trilha com crossfade (a antiga some em ~1,5 s enquanto a nova entra)
-  setMusic(mode) {
-    if (mode === this.mode) return;
-    this.mode = mode;
+  // mode: trilha gerada (fallback) · song: id da faixa da fase no Audius
+  setMusic(mode, song = null) {
+    if (mode === this.mode && song === this.song) return;
+    const procChange = mode !== this.mode;
+    this.mode = mode; this.song = song;
     if (!this.ctx) return;
     if (this.ext && !this.ext.failed) {
-      this.ext.setMode(mode);
+      this.ext.setMode(mode, song);
       if (this.ext.active || !this.liveTracks()) return; // Audius tocando (ou ainda chegando)
     }
+    if (!procChange) return;
     this.fadeProcedural();
     this.startTrack(mode, this.ctx.currentTime + 0.06, true);
   }

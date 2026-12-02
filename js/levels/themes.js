@@ -71,6 +71,105 @@ export const THEMES = {
     sunDir: [-0.7, 0.22, -0.6], sun: 0xffe2b0, sunInt: 3.2, hemiSky: 0xb8d0ff, hemiGround: 0x806858, hemiInt: 1.05, rim: 0xffd090,
     fog: 0xf0d0b0, fogNear: 90, fogFar: 440, exposure: 0.95, env: 0.7, window: 0xffe0a0, windowInt: 0.6, mountTop: '#9a88a8', mountBot: '#544660',
   },
+  // ---------- climas das músicas (fases 7–20, ver js/levels/musicas.js) ----------
+  // 7 · Crypto Dreamin: sonho em lilás e pêssego
+  sonho: {
+    name: 'Sonho Cripto',
+    sky: { zen: [0.35, 0.38, 0.75], mid: [0.78, 0.62, 0.90], hor: [1.0, 0.80, 0.85], low: [0.50, 0.42, 0.60], glow: [1.0, 0.75, 0.90], cloudA: [0.75, 0.65, 0.90], cloudB: [1.0, 0.88, 0.95], disc: 0.8 },
+    sunDir: [0.6, 0.25, 0.7], sun: 0xffd8f0, sunInt: 2.6, hemiSky: 0xc8b8ff, hemiGround: 0x7a6080, hemiInt: 1.1, rim: 0xffb8f0,
+    fog: 0xd8b8e0, fogNear: 80, fogFar: 400, exposure: 1.0, env: 0.65, window: 0xffd0f0, windowInt: 1.0, mountTop: '#9a80b8', mountBot: '#4a3a60',
+  },
+  // 8 · Jah I Wanna Know: fim de tarde roots, dourado e verde
+  jah: {
+    name: 'Roots Dourado',
+    sky: { zen: [0.20, 0.30, 0.45], mid: [0.85, 0.62, 0.35], hor: [1.0, 0.82, 0.45], low: [0.40, 0.32, 0.20], glow: [1.0, 0.75, 0.30], cloudA: [0.55, 0.45, 0.30], cloudB: [1.0, 0.78, 0.42], disc: 1 },
+    sunDir: [-0.6, 0.22, 0.7], sun: 0xffd890, sunInt: 3.1, hemiSky: 0xb0c890, hemiGround: 0x6a5030, hemiInt: 0.95, rim: 0x90ffb0,
+    fog: 0xd8b070, fogNear: 80, fogFar: 390, exposure: 1.0, env: 0.6, window: 0xffc860, windowInt: 1.4, mountTop: '#4a5a30', mountBot: '#22281a',
+  },
+  // 9 · Stranger Dubs: noite estranha, verde ácido e roxo
+  estranho: {
+    name: 'Dub Estranho',
+    sky: { zen: [0.05, 0.02, 0.10], mid: [0.20, 0.08, 0.30], hor: [0.45, 0.85, 0.35], low: [0.08, 0.12, 0.06], glow: [0.6, 1.0, 0.4], cloudA: [0.15, 0.10, 0.22], cloudB: [0.55, 0.95, 0.45], disc: 0.5 },
+    sunDir: [0.2, 0.15, 0.95], sun: 0xa0ff90, sunInt: 1.8, hemiSky: 0x7a50c0, hemiGround: 0x1a3018, hemiInt: 0.95, rim: 0x80ff60,
+    fog: 0x2a3a28, fogNear: 45, fogFar: 260, exposure: 1.1, env: 0.4, window: 0x90ff70, windowInt: 2.2, mountTop: '#2a1a40', mountBot: '#0a0612',
+  },
+  // 10 · In Search Of Roots: entardecer de terra e mata
+  raiz: {
+    name: 'Raiz',
+    sky: { zen: [0.12, 0.16, 0.22], mid: [0.45, 0.40, 0.30], hor: [0.85, 0.62, 0.38], low: [0.25, 0.20, 0.14], glow: [1.0, 0.60, 0.30], cloudA: [0.35, 0.30, 0.22], cloudB: [0.85, 0.58, 0.36], disc: 0.8 },
+    sunDir: [0.75, 0.15, 0.6], sun: 0xffb070, sunInt: 2.6, hemiSky: 0x98b080, hemiGround: 0x4a3820, hemiInt: 0.95, rim: 0x80d090,
+    fog: 0x8a6a48, fogNear: 60, fogFar: 330, exposure: 1.05, env: 0.5, window: 0xffb060, windowInt: 1.8, mountTop: '#2e3a22', mountBot: '#14180e',
+  },
+  // 11 · CryptoRastaRock: tempestade cor de ferrugem
+  rock: {
+    name: 'Rocha do Trovão',
+    sky: { zen: [0.12, 0.10, 0.10], mid: [0.32, 0.26, 0.24], hor: [0.62, 0.42, 0.30], low: [0.16, 0.12, 0.10], glow: [1.0, 0.55, 0.30], cloudA: [0.20, 0.16, 0.15], cloudB: [0.55, 0.40, 0.32], disc: 0.25 },
+    sunDir: [0.5, 0.4, -0.75], sun: 0xffc8a0, sunInt: 1.9, hemiSky: 0x9a8a88, hemiGround: 0x3a2c28, hemiInt: 1.0, rim: 0xffa060,
+    fog: 0x4a3c38, fogNear: 45, fogFar: 260, exposure: 1.05, env: 0.4, window: 0xffb070, windowInt: 2.0, mountTop: '#3a2e2a', mountBot: '#16110f',
+  },
+  // 12 · Jilly Underwater: cidade no fundo do mar, luz vindo de cima
+  fundo: {
+    name: 'Fundo do Mar',
+    sky: { zen: [0.00, 0.10, 0.18], mid: [0.02, 0.30, 0.40], hor: [0.10, 0.60, 0.62], low: [0.01, 0.12, 0.16], glow: [0.4, 0.95, 0.9], cloudA: [0.03, 0.22, 0.30], cloudB: [0.30, 0.80, 0.82], disc: 0.35 },
+    sunDir: [0.1, 0.85, 0.3], sun: 0x80f0e8, sunInt: 1.9, hemiSky: 0x40c0c8, hemiGround: 0x0a2a30, hemiInt: 1.15, rim: 0x60ffe0,
+    fog: 0x0e4a54, fogNear: 25, fogFar: 200, exposure: 1.1, env: 0.5, window: 0x60fff0, windowInt: 2.0, mountTop: '#0a3038', mountBot: '#021014',
+  },
+  // 13 · Digikal Kings: roxo real e ouro
+  reis: {
+    name: 'Reis Digitais',
+    sky: { zen: [0.10, 0.04, 0.22], mid: [0.40, 0.18, 0.55], hor: [1.0, 0.72, 0.35], low: [0.20, 0.10, 0.25], glow: [1.0, 0.80, 0.35], cloudA: [0.30, 0.15, 0.42], cloudB: [1.0, 0.75, 0.40], disc: 0.9 },
+    sunDir: [-0.5, 0.2, 0.85], sun: 0xffd080, sunInt: 2.8, hemiSky: 0xa080e0, hemiGround: 0x402850, hemiInt: 1.0, rim: 0xffd060,
+    fog: 0x5a3070, fogNear: 60, fogFar: 340, exposure: 1.0, env: 0.7, window: 0xffd060, windowInt: 1.8, mountTop: '#3a1a50', mountBot: '#140822',
+  },
+  // 14 · CryptoRasta Town (Capleton): cidade em brasa
+  fogo: {
+    name: 'Cidade em Brasa',
+    sky: { zen: [0.15, 0.02, 0.02], mid: [0.60, 0.12, 0.05], hor: [1.0, 0.45, 0.12], low: [0.25, 0.05, 0.03], glow: [1.0, 0.50, 0.10], cloudA: [0.35, 0.06, 0.04], cloudB: [1.0, 0.42, 0.15], disc: 1 },
+    sunDir: [0.3, 0.12, 0.95], sun: 0xff9050, sunInt: 2.8, hemiSky: 0xff8060, hemiGround: 0x401008, hemiInt: 0.95, rim: 0xffc040,
+    fog: 0x6a1a10, fogNear: 50, fogFar: 300, exposure: 1.0, env: 0.45, window: 0xffa040, windowInt: 2.4, mountTop: '#4a0e08', mountBot: '#180403',
+  },
+  // 15 · Little Girl: chuva mansa, rosa e azul
+  chuvarosa: {
+    name: 'Chuva Mansa',
+    sky: { zen: [0.14, 0.14, 0.24], mid: [0.42, 0.36, 0.50], hor: [0.85, 0.62, 0.70], low: [0.20, 0.18, 0.26], glow: [1.0, 0.70, 0.80], cloudA: [0.30, 0.28, 0.40], cloudB: [0.80, 0.62, 0.72], disc: 0.3 },
+    sunDir: [-0.4, 0.4, 0.8], sun: 0xffc8d8, sunInt: 1.8, hemiSky: 0xa8a0d0, hemiGround: 0x3a3040, hemiInt: 1.05, rim: 0xff90c0,
+    fog: 0x6a5a70, fogNear: 40, fogFar: 240, exposure: 1.1, env: 0.5, window: 0xffb0d0, windowInt: 2.0, mountTop: '#3a3048', mountBot: '#16121c',
+  },
+  // 16 · Respeita-te: furacão roxo
+  respeito: {
+    name: 'Furacão Roxo',
+    sky: { zen: [0.06, 0.04, 0.12], mid: [0.22, 0.14, 0.32], hor: [0.45, 0.30, 0.52], low: [0.10, 0.07, 0.14], glow: [0.8, 0.55, 1.0], cloudA: [0.14, 0.10, 0.22], cloudB: [0.45, 0.32, 0.58], disc: 0.15 },
+    sunDir: [0.3, 0.55, -0.7], sun: 0xc8b0ff, sunInt: 1.8, hemiSky: 0x8a78c0, hemiGround: 0x2a2238, hemiInt: 1.0, rim: 0xd090ff,
+    fog: 0x3a2c4a, fogNear: 40, fogFar: 250, exposure: 1.05, env: 0.4, window: 0xd8a0ff, windowInt: 2.0, mountTop: '#2a2038', mountBot: '#100c16',
+  },
+  // 17 · Chill Guy: madrugada calma, azul-petróleo com janelas quentes
+  chill: {
+    name: 'Madrugada Tranquila',
+    sky: { zen: [0.03, 0.08, 0.14], mid: [0.08, 0.22, 0.32], hor: [0.30, 0.45, 0.50], low: [0.05, 0.10, 0.14], glow: [0.6, 0.9, 0.9], cloudA: [0.07, 0.16, 0.22], cloudB: [0.35, 0.55, 0.60], disc: 0.6 },
+    sunDir: [-0.5, 0.45, 0.6], sun: 0xa0e0e0, sunInt: 1.6, hemiSky: 0x4a8aa0, hemiGround: 0x1a2a30, hemiInt: 0.95, rim: 0xffc890,
+    fog: 0x16323c, fogNear: 55, fogFar: 320, exposure: 1.15, env: 0.35, window: 0xffd090, windowInt: 2.4, mountTop: '#14303a', mountBot: '#061014',
+  },
+  // 18 · Femina Ganja Riddim: amanhecer rosa com morros verdes
+  femina: {
+    name: 'Femina Ganja',
+    sky: { zen: [0.30, 0.40, 0.65], mid: [0.90, 0.55, 0.70], hor: [1.0, 0.78, 0.70], low: [0.45, 0.35, 0.42], glow: [1.0, 0.65, 0.75], cloudA: [0.70, 0.50, 0.65], cloudB: [1.0, 0.80, 0.82], disc: 1 },
+    sunDir: [-0.7, 0.2, -0.6], sun: 0xffc8d8, sunInt: 3.0, hemiSky: 0xc0e0b0, hemiGround: 0x6a5060, hemiInt: 1.05, rim: 0x90ff90,
+    fog: 0xe0b0c0, fogNear: 80, fogFar: 410, exposure: 0.95, env: 0.65, window: 0xffd0e0, windowInt: 0.8, mountTop: '#6a8a60', mountBot: '#3a4a34',
+  },
+  // 19 · Slim Ting Riddim: meio-dia limpo, prata e ciano
+  slim: {
+    name: 'Céu Limpo',
+    sky: { zen: [0.15, 0.35, 0.70], mid: [0.45, 0.65, 0.88], hor: [0.85, 0.92, 0.98], low: [0.40, 0.48, 0.55], glow: [0.9, 0.95, 1.0], cloudA: [0.70, 0.78, 0.88], cloudB: [0.95, 0.97, 1.0], disc: 1 },
+    sunDir: [0.4, 0.6, 0.6], sun: 0xffffff, sunInt: 3.0, hemiSky: 0xc0e0ff, hemiGround: 0x5a6470, hemiInt: 1.1, rim: 0x80f0ff,
+    fog: 0xb8d0e0, fogNear: 90, fogFar: 450, exposure: 0.95, env: 1.0, window: 0xc0f0ff, windowInt: 0.6, mountTop: '#7a90a8', mountBot: '#3a4858',
+  },
+  // 20 · Sorry Man: lua violeta, relaxada
+  sorry: {
+    name: 'Lua Violeta',
+    sky: { zen: [0.04, 0.02, 0.12], mid: [0.14, 0.08, 0.30], hor: [0.40, 0.28, 0.55], low: [0.06, 0.04, 0.12], glow: [0.9, 0.85, 1.0], cloudA: [0.10, 0.06, 0.22], cloudB: [0.50, 0.42, 0.70], disc: 0.9 },
+    sunDir: [-0.4, 0.4, -0.8], sun: 0xd0c0ff, sunInt: 1.7, hemiSky: 0x6a58b0, hemiGround: 0x1c1430, hemiInt: 0.9, rim: 0xff90d0,
+    fog: 0x241a40, fogNear: 50, fogFar: 300, exposure: 1.2, env: 0.3, window: 0xffc0f0, windowInt: 1.6, mountTop: '#24183e', mountBot: '#0a0616',
+  },
   // bônus: céu dourado com ilhas entre nuvens
   dourado: {
     name: 'Alto Dourado',

@@ -9,6 +9,8 @@ import fase6 from './levels/fase6.js';
 import bonus from './levels/bonus.js';
 import { DESAFIOS } from './levels/desafios.js';
 export { THEMES, mixTheme } from './levels/themes.js';
+import { MUSICAS } from './levels/musicas.js';
+export { MENU_MUSICA } from './levels/musicas.js';
 
 // formato usado pelo jogo (main.js) a partir da configuração de cada fase
 const norm = (c) => ({
@@ -20,6 +22,8 @@ const norm = (c) => ({
   // ranking: chaves novas por fase (os tempos das fases antigas continuam guardados nas chaves de antes)
   rankId: c.bonus ? 121 : 100 + c.n,
   label: c.bonus ? 'BÔNUS' : `FASE ${String(c.n).padStart(2, '0')}`,
+  // música da fase (Audius) e palavras dos murais
+  musica: MUSICAS[c.bonus ? 'bonus' : c.n] || null,
 });
 
 export const LEVELS = [fase1, fase2, fase3, fase4, fase5, fase6, ...DESAFIOS, bonus].map(norm);

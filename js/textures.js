@@ -155,10 +155,36 @@ export function makeTextures(aniso = 4) {
   bg.fillStyle = 'rgba(0,0,0,0.25)'; bg.fillRect(0, 0, 64, 6);
   const banner = tex(bc);
 
-  // ---------- Murais ----------
+  const murals = makeMurals(['RASTAX', 'SOBE!', 'PAZ & AMOR', 'VOA ALTO', 'UNIÃO'], 1337, aniso);
+
+  // ---------- Sprite de brilho ----------
+  const gc = cv(64, 64), gg = gc.getContext('2d');
+  const gr = gg.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  gg.fillStyle = gr; gg.fillRect(0, 0, 64, 64);
+  const glowTex = new THREE.CanvasTexture(gc); glowTex.colorSpace = THREE.SRGBColorSpace;
+
+  // fumaça (puff)
+  const pc = cv(64, 64), pg = pc.getContext('2d');
+  for (let i = 0; i < 9; i++) {
+    const x = 20 + r() * 24, y = 20 + r() * 24, rad = 10 + r() * 12;
+    const g2 = pg.createRadialGradient(x, y, 0, x, y, rad);
+    g2.addColorStop(0, 'rgba(255,255,255,0.55)'); g2.addColorStop(1, 'rgba(255,255,255,0)');
+    pg.fillStyle = g2; pg.fillRect(0, 0, 64, 64);
+  }
+  const puffTex = new THREE.CanvasTexture(pc); puffTex.colorSpace = THREE.SRGBColorSpace;
+
+  return { facade, roof, street, flag, banner, murals, glowTex, puffTex };
+}
+
+// ---------- Murais ----------
+// 5 murais (listras, raios de sol, folhas) com as palavras da fase — cada fase pinta os seus
+// (palavras da música da fase, js/levels/musicas.js). O texto encolhe para caber.
+export function makeMurals(words, seed = 1337, aniso = 4) {
+  const r = mulberry(seed);
+  const pick = (a) => a[Math.floor(r() * a.length)];
   const font = (px) => `${px}px Bungee, Impact, 'Arial Black', sans-serif`;
   const murals = [];
-  const words = ['RASTAX', 'SOBE!', 'PAZ & AMOR', 'VOA ALTO', 'UNIÃO'];
   for (let m = 0; m < 5; m++) {
     const mc = cv(512, 256), mg = mc.getContext('2d');
     if (m % 3 === 0) { // listras diagonais
@@ -185,32 +211,21 @@ export function makeTextures(aniso = 4) {
         mg.restore();
       }
     }
-    const w = words[m];
-    mg.font = font(w.length > 7 ? 64 : 92); mg.textAlign = 'center'; mg.textBaseline = 'middle';
-    mg.lineJoin = 'round'; mg.lineWidth = 16; mg.strokeStyle = '#141014'; mg.strokeText(w, 256, 120);
+    const w = String(words[m % words.length] || 'RASTAX');
+    let px = w.length > 7 ? 64 : 92;
+    mg.font = font(px);
+    while (px > 28 && mg.measureText(w).width > 470) { px -= 4; mg.font = font(px); }
+    mg.textAlign = 'center'; mg.textBaseline = 'middle';
+    mg.lineJoin = 'round'; mg.lineWidth = Math.max(8, px * 0.17); mg.strokeStyle = '#141014'; mg.strokeText(w, 256, 120);
     mg.fillStyle = '#fff8ea'; mg.fillText(w, 256, 120);
     mg.fillStyle = 'rgba(255,248,234,0.9)';
     for (let k = 0; k < 9; k++) { const x = 90 + r() * 330; mg.fillRect(x, 150, 4, 10 + r() * 40); }
     for (let i = 0; i < 5000; i++) { mg.fillStyle = `rgba(0,0,0,${r() * 0.12})`; mg.fillRect(r() * 512, r() * 256, 2, 2); }
-    murals.push(tex(mc));
+    const t = new THREE.CanvasTexture(mc);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = aniso;
+    murals.push(t);
   }
-
-  // ---------- Sprite de brilho ----------
-  const gc = cv(64, 64), gg = gc.getContext('2d');
-  const gr = gg.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  gg.fillStyle = gr; gg.fillRect(0, 0, 64, 64);
-  const glowTex = new THREE.CanvasTexture(gc); glowTex.colorSpace = THREE.SRGBColorSpace;
-
-  // fumaça (puff)
-  const pc = cv(64, 64), pg = pc.getContext('2d');
-  for (let i = 0; i < 9; i++) {
-    const x = 20 + r() * 24, y = 20 + r() * 24, rad = 10 + r() * 12;
-    const g2 = pg.createRadialGradient(x, y, 0, x, y, rad);
-    g2.addColorStop(0, 'rgba(255,255,255,0.55)'); g2.addColorStop(1, 'rgba(255,255,255,0)');
-    pg.fillStyle = g2; pg.fillRect(0, 0, 64, 64);
-  }
-  const puffTex = new THREE.CanvasTexture(pc); puffTex.colorSpace = THREE.SRGBColorSpace;
-
-  return { facade, roof, street, flag, banner, murals, glowTex, puffTex };
+  return murals;
 }

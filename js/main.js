@@ -5,7 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { makeTextures } from './textures.js';
+import { makeTextures, makeMurals } from './textures.js';
 import { createSky, setSkyTheme } from './sky.js';
 import { buildLevel, BASE } from './level.js';
 import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX } from './levels.js';
@@ -39,6 +39,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
+const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xdd9077, 80, 380);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.15, 3200);
@@ -171,7 +172,10 @@ function loadFase(i) {
   const lv = LEVELS[i];
   const th = THEMES[lv.theme];
   if (level) level.dispose();
+  // murais com as palavras da música da fase
+  const murals = !customSeed && lv.musica && lv.musica.murais ? makeMurals(lv.musica.murais, lv.seed, ANISO) : undefined;
   level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : {
+    murals,
     seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th, palette: lv.paleta, metal: lv.metal, rise: lv.subida, float: lv.flutuante,
     gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: letterSet,
   });
@@ -216,6 +220,7 @@ function drawFasePicker(pending = false) {
   $('faseNum').textContent = lv.label;
   $('faseStars').textContent = '★'.repeat(stars(lv)) + '☆'.repeat(5 - stars(lv));
   $('faseName').textContent = customSeed ? `Cidade ${customSeed}` : (locked ? '🔒 ' : '') + lv.name;
+  $('faseSong').textContent = !customSeed && lv.musica ? `♪ ${lv.musica.artista} — ${lv.musica.titulo}` : '';
   const b = loadBest(lv.rankId);
   const got = lv.letras.filter((k) => letterSet.has(k)).length;
   const lettersTxt = lv.letras.length ? ` · letras ${lv.letras.map((k) => (letterSet.has(k) ? WORD[k] : '_')).join(' ')}` : '';
@@ -272,7 +277,7 @@ function toast(html, dur = 2.6, cls = '') {
 async function boot() {
   setLoading(0.04, 'Preparando a cidade…');
   try { await Promise.race([document.fonts.load('64px Bungee'), new Promise((r) => setTimeout(r, 1800))]); } catch { /* fonte opcional */ }
-  T = makeTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+  T = makeTextures(ANISO);
   setLoading(0.12, 'Erguendo os prédios…');
   fx = new FX(scene, T);
   weather = new Weather(scene, fx, isTouch);
@@ -467,7 +472,7 @@ function startGame() {
   const lv = LEVELS[faseIdx];
   if (isLocked()) { toast(`🔒 <b>${STORY.bonusTrancada}</b>`, 2.4); return; }
   audio.init();
-  audio.setMusic(lv.trilha);
+  audio.setMusic(lv.trilha, lv.musica && lv.musica.id);
   // fala de abertura da fase: automática só na primeira vez
   if (!seen['f' + lv.n] && !params.has('auto')) {
     $('title').classList.remove('show'); $('finish').classList.remove('show');
@@ -1123,7 +1128,7 @@ async function beginOnlineRace(room) {
   input.enabled = true;
   $('hud').classList.add('show');
   document.body.classList.add('playing');
-  audio.init(); audio.setMusic(LEVELS[faseIdx].trilha);
+  audio.init(); audio.setMusic(LEVELS[faseIdx].trilha, LEVELS[faseIdx].musica && LEVELS[faseIdx].musica.id);
   // bonecos dos outros, já nas posições de largada
   for (const p of room.players) {
     if (p.id === online.pid) continue;
