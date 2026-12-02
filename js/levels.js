@@ -19,6 +19,8 @@ const norm = (c) => ({
   theme: c.ceu,
   seq: c.obstaculos,
   story: c.n <= 6,
+  // toda fase tem o nome inteiro CRYPTORASTAS (12 letras) para pegar
+  letras: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   // ranking: chaves novas por fase (os tempos das fases antigas continuam guardados nas chaves de antes)
   rankId: c.bonus ? 121 : 100 + c.n,
   label: c.bonus ? 'BÔNUS' : `FASE ${String(c.n).padStart(2, '0')}`,

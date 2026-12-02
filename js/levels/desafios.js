@@ -40,30 +40,30 @@ const BAIRROS = {
   aurora: { ceu: 'aurora', clima: 'amanhecer', trilha: 'f6', paleta: ['#f3d9a8', '#cfa6de', '#f0a9a0', '#eee7dc', '#a3bbdc'], especiais: ['subida', 'varal', 'elevador', 'telhas'] },
 };
 
-// o bairro define o percurso (obstáculos, relâmpago); `visual` troca só o clima da música da fase
-// (céu, partículas, cores) — o percurso e o ranking continuam iguais.
+// o bairro dá a base; `visual` traz o clima da música (céu, partículas, cores) e os desafios
+// temáticos dela (especiais = obstáculos que mais aparecem, gravidade, relâmpago, ilhas flutuantes).
 const L = (n, nome, bairro, diff, sections, seed, visual = {}) => {
   const b = BAIRROS[bairro];
   return {
     n, id: 'fase' + n, nome, estrelas: 1 + Math.round(diff * 4), ...b, ...visual,
-    obstaculos: makeSeq(seed, diff, sections, b.especiais), letras: [], sementes: 'auto', tempoAlvo: 0, seed, diff,
+    obstaculos: makeSeq(seed, diff, sections, visual.especiais || b.especiais), letras: [], sementes: 'auto', tempoAlvo: 0, seed, diff,
   };
 };
 
 // fase → música (js/levels/musicas.js): nome e clima inspirados na faixa
 export const DESAFIOS = [
-  L(7, 'Sonho Cripto', 'aurora', 0.3, 6, 77, { ceu: 'sonho', clima: 'sonho', paleta: ['#d8b8f0', '#f0c0d8', '#b8c8f8', '#f8d8c0', '#c8a8e0', '#e0d0f8'], telhado: '#c8b8d0' }),
-  L(8, 'Jah Quer Saber', 'favela', 0.35, 6, 88, { ceu: 'jah', clima: 'poeira', paleta: ['#e8c060', '#5aa050', '#d8604a', '#f0d890', '#4a8a5a', '#c89850'], telhado: '#b8a070' }),
-  L(9, 'Dub Estranho', 'neon', 0.4, 6, 93, { ceu: 'estranho', clima: 'estranho', paleta: ['#6a5a8a', '#4a7a4a', '#8a6aa8', '#3a5a3a', '#a0c070', '#5a4a70'], telhado: '#5a6058' }),
-  L(10, 'Raiz Profunda', 'barro', 0.45, 7, 104, { ceu: 'raiz', clima: 'poeira', paleta: ['#8a6a48', '#6a7a48', '#a8805a', '#5a4a30', '#9aa070', '#7a5a3a'], telhado: '#7a6a50' }),
-  L(11, 'Rocha do Trovão', 'tempestade', 0.5, 7, 117, { ceu: 'rock', clima: 'chuva', paleta: ['#a87058', '#8a6a60', '#c8906a', '#6a5048', '#b8a090', '#905040'], telhado: '#7a6a64' }),
-  L(12, 'Cidade Submersa', 'lua', 0.55, 7, 128, { ceu: 'fundo', clima: 'bolhas', paleta: ['#2a8a90', '#3aa0a0', '#1a6a78', '#50b8b0', '#2a7090', '#60c8c0'], telhado: '#3a7a80' }),
-  L(13, 'Reis Digitais', 'torres', 0.6, 7, 139, { ceu: 'reis', clima: 'reis', paleta: ['#6a3a90', '#e0b040', '#8a50b0', '#c09030', '#4a2a6a', '#f0d070'], telhado: '#7a6090' }),
-  L(14, 'CryptoRasta Town', 'neon', 0.65, 7, 142, { ceu: 'fogo', clima: 'brasa', paleta: ['#c83a20', '#e86a30', '#a02818', '#f0a040', '#7a2014', '#e05028'], telhado: '#6a3a30' }),
-  L(15, 'Chuva Mansa', 'chuva', 0.7, 8, 151, { ceu: 'chuvarosa', clima: 'chuva', paleta: ['#c8a0b8', '#90a0c0', '#e0b0c0', '#7a8aa8', '#d8c0d0', '#a890b0'], telhado: '#8a8098' }),
-  L(16, 'Respeita-te', 'tempestade', 0.75, 8, 166, { ceu: 'respeito', clima: 'chuva', paleta: ['#6a5a8a', '#8a6a9a', '#4a3a6a', '#a08ab8', '#5a4a78', '#c0a8d0'], telhado: '#6a6078' }),
-  L(17, 'Madrugada Tranquila', 'noite', 0.8, 8, 173, { ceu: 'chill', clima: 'estrelas', paleta: ['#3a6a7a', '#5a8a90', '#2a4a5a', '#e0b070', '#4a7a8a', '#80a8a8'], telhado: '#4a5a64' }),
-  L(18, 'Femina Ganja', 'aurora', 0.86, 8, 181, { ceu: 'femina', clima: 'ganja', paleta: ['#f0a0c0', '#70c070', '#f8c8d8', '#50a050', '#e080a8', '#a8e0a0'], telhado: '#c8a8b0' }),
-  L(19, 'Slim Ting', 'torres', 0.93, 8, 199, { ceu: 'slim', clima: 'digital', paleta: ['#d0dce8', '#a8c0d8', '#e8f0f8', '#90a8c0', '#c0d8e8', '#b8c8d8'], telhado: '#a8b4c0' }),
-  L(20, 'Sorry Man', 'lua', 1.0, 9, 207, { ceu: 'sorry', clima: 'estrelas', paleta: ['#7a6aa8', '#9a88c8', '#5a4a88', '#b8a8e0', '#6a5a98', '#c8b8f0'], telhado: '#6a6488' }),
+  L(7, 'Sonho Cripto', 'aurora', 0.3, 6, 77, { ceu: 'sonho', clima: 'sonho', paleta: ['#d8b8f0', '#f0c0d8', '#b8c8f8', '#f8d8c0', '#c8a8e0', '#e0d0f8'], telhado: '#c8b8d0', especiais: ['anel', 'bounce', 'giro', 'elevador'], flutuante: true, gravidade: 0.85, dica: 'Sonho: ilhas no céu e pulo leve' }),
+  L(8, 'Jah Quer Saber', 'favela', 0.35, 6, 88, { ceu: 'jah', clima: 'poeira', paleta: ['#e8c060', '#5aa050', '#d8604a', '#f0d890', '#4a8a5a', '#c89850'], telhado: '#b8a070', especiais: ['varal', 'toldo', 'tanks', 'stairs'] }),
+  L(9, 'Dub Estranho', 'neon', 0.4, 6, 93, { ceu: 'estranho', clima: 'estranho', paleta: ['#6a5a8a', '#4a7a4a', '#8a6aa8', '#3a5a3a', '#a0c070', '#5a4a70'], telhado: '#5a6058', especiais: ['escuro', 'giro', 'drone', 'laser'], dica: 'Luzes piscando: pule no tempo certo' }),
+  L(10, 'Raiz Profunda', 'barro', 0.45, 7, 104, { ceu: 'raiz', clima: 'poeira', paleta: ['#8a6a48', '#6a7a48', '#a8805a', '#5a4a30', '#9aa070', '#7a5a3a'], telhado: '#7a6a50', especiais: ['climb', 'subida', 'tanks', 'mureta'] }),
+  L(11, 'Rocha do Trovão', 'tempestade', 0.5, 7, 117, { ceu: 'rock', clima: 'chuva', paleta: ['#a87058', '#8a6a60', '#c8906a', '#6a5048', '#b8a090', '#905040'], telhado: '#7a6a64', especiais: ['raio', 'telhas', 'vento', 'liso'], relampago: true, dica: 'O relâmpago revela o caminho' }),
+  L(12, 'Cidade Submersa', 'lua', 0.55, 7, 128, { ceu: 'fundo', clima: 'bolhas', paleta: ['#2a8a90', '#3aa0a0', '#1a6a78', '#50b8b0', '#2a7090', '#60c8c0'], telhado: '#3a7a80', especiais: ['anel', 'bounce', 'mover', 'giro'], gravidade: 0.7, dica: 'Debaixo d’água: o pulo fica leve' }),
+  L(13, 'Reis Digitais', 'torres', 0.6, 7, 139, { ceu: 'reis', clima: 'reis', paleta: ['#6a3a90', '#e0b040', '#8a50b0', '#c09030', '#4a2a6a', '#f0d070'], telhado: '#7a6090', especiais: ['elevador', 'laser', 'outdoor', 'anel'] }),
+  L(14, 'CryptoRasta Town', 'neon', 0.65, 7, 142, { ceu: 'fogo', clima: 'brasa', paleta: ['#c83a20', '#e86a30', '#a02818', '#f0a040', '#7a2014', '#e05028'], telhado: '#6a3a30', especiais: ['telhas', 'laser', 'vento', 'outdoor'], dica: 'Telhas em brasa desabam: não pare' }),
+  L(15, 'Chuva Mansa', 'chuva', 0.7, 8, 151, { ceu: 'chuvarosa', clima: 'chuva', paleta: ['#c8a0b8', '#90a0c0', '#e0b0c0', '#7a8aa8', '#d8c0d0', '#a890b0'], telhado: '#8a8098', especiais: ['liso', 'calha', 'varal', 'toldo'], relampago: false, dica: 'Telhado molhado escorrega' }),
+  L(16, 'Respeita-te', 'tempestade', 0.75, 8, 166, { ceu: 'respeito', clima: 'chuva', paleta: ['#6a5a8a', '#8a6a9a', '#4a3a6a', '#a08ab8', '#5a4a78', '#c0a8d0'], telhado: '#6a6078', especiais: ['vento', 'raio', 'telhas', 'liso'], relampago: true, dica: 'Vento do furacão empurra' }),
+  L(17, 'Madrugada Tranquila', 'noite', 0.8, 8, 173, { ceu: 'chill', clima: 'estrelas', paleta: ['#3a6a7a', '#5a8a90', '#2a4a5a', '#e0b070', '#4a7a8a', '#80a8a8'], telhado: '#4a5a64', especiais: ['escuro', 'drone', 'varal', 'toldo'], dica: 'Madrugada: as luzes apagam' }),
+  L(18, 'Femina Ganja', 'aurora', 0.86, 8, 181, { ceu: 'femina', clima: 'ganja', paleta: ['#f0a0c0', '#70c070', '#f8c8d8', '#50a050', '#e080a8', '#a8e0a0'], telhado: '#c8a8b0', especiais: ['subida', 'varal', 'toldo', 'anel'] }),
+  L(19, 'Slim Ting', 'torres', 0.93, 8, 199, { ceu: 'slim', clima: 'digital', paleta: ['#d0dce8', '#a8c0d8', '#e8f0f8', '#90a8c0', '#c0d8e8', '#b8c8d8'], telhado: '#a8b4c0', especiais: ['beam', 'pillars', 'laser', 'elevador'], dica: 'Vigas finas: equilíbrio' }),
+  L(20, 'Sorry Man', 'lua', 1.0, 9, 207, { ceu: 'sorry', clima: 'estrelas', paleta: ['#7a6aa8', '#9a88c8', '#5a4a88', '#b8a8e0', '#6a5a98', '#c8b8f0'], telhado: '#6a6488', especiais: ['subida', 'giro', 'drone', 'anel'], gravidade: 0.85, dica: 'Gravidade da lua: pulo longo' }),
 ];

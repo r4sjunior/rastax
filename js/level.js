@@ -65,6 +65,7 @@ export function buildLevel(scene, T, def = 7) {
   const spinners = [];  // hélices, outdoors e luzes piscando (só visual)
   const letters = [];   // letras do nome da Tribo
   const letterReq = [];
+  const roofLog = [];    // telhados na ordem do percurso (para espalhar as letras)
   const group = new THREE.Group();
   scene.add(group);
   const FAR = -1e5; // colisor desligado vai para longe
@@ -279,6 +280,7 @@ export function buildLevel(scene, T, def = 7) {
     const [w, d] = dims(L, W);
     const b = building(c.x, c.z, w, d, top, o);
     const info = { s0, s1, lat, W, L, top, prevTop, b, bi: buildings.length - 1 };
+    roofLog.push({ ox, oz, di, s0, s1, lat, L, top, props: o.props !== false });
     if (o.seedsOn !== false) {
       const n = L > 10.5 ? 3 : 2;
       for (let i = 0; i < n; i++) {
@@ -865,11 +867,11 @@ export function buildLevel(scene, T, def = 7) {
   }
 
   // letra do nome da Tribo, fora da rota principal (posta no fim, onde não bate em nada)
-  function letterSpot(hard) { letterReq.push({ hard, ox, oz, di, s0: last.s0, s1: last.s1, lat: last.lat, W: last.W, top: last.top, bi: last.bi }); }
+  function letterSpot(hard) { letterReq.push({ hard, ox, oz, di, s0: last.s0, s1: last.s1, lat: last.lat, W: last.W, top: last.top, bi: last.bi, order: roofLog.length - 1 }); }
   const LETTER_COLS = [new THREE.Color(0.3, 2.6, 0.8), new THREE.Color(3, 2.2, 0.3), new THREE.Color(3, 0.4, 0.3)];
+  const letterQueue = [...(def.letters || [])]; // índices de CRYPTORASTAS, na ordem do percurso
   function letterAt(x, y, z) {
-    const k = letters.length;
-    const idx = (def.letters || [])[k];
+    const idx = letterQueue.shift();
     if (idx == null) return;
     const ch = 'CRYPTORASTAS'[idx];
     const taken = !!(def.taken && def.taken.has(idx));
@@ -979,7 +981,32 @@ export function buildLevel(scene, T, def = 7) {
     if (!fn) { console.warn('trecho desconhecido:', c); continue; }
     fn();
   }
-  letterReq.forEach(placeLetter);
+  // letras: os pontos marcados no roteiro ('letra', 'letra!') + o resto flutuando sobre telhados
+  // espalhados pelo percurso, todas em ordem (C, R, Y, P…). Algumas pedem um pulinho.
+  {
+    const slots = letterReq.map((q) => ({ order: q.order, f: 0.5, run: () => placeLetter(q) }));
+    const n = letterQueue.length - letterReq.length;
+    const cand = roofLog.slice(1, -1).filter((r) => r.L >= 5);
+    if (n > 0 && cand.length) {
+      for (let i = 0; i < n; i++) {
+        const j = ((i + 0.5) / n) * cand.length;
+        const r = cand[Math.min(cand.length - 1, Math.floor(j))];
+        const f = 0.25 + 0.5 * (j - Math.floor(j));
+        const order = roofLog.indexOf(r);
+        slots.push({ order, f, run: () => {
+          const keep = { ox, oz, di };
+          ox = r.ox; oz = r.oz; di = r.di;
+          const p = P(r.s0 + r.L * f, r.lat + Math.sin(i * 2.1) * 1.2);
+          // se houver obstáculo no telhado bem ali (caixa d'água, mureta…), a letra fica em cima dele
+          let base = r.top;
+          for (const bx of boxes) if (bx.min.x - 0.6 < p.x && p.x < bx.max.x + 0.6 && bx.min.z - 0.6 < p.z && p.z < bx.max.z + 0.6 && bx.max.y > base && bx.max.y < r.top + 3.5 && bx.min.y > r.top - 1) base = bx.max.y;
+          letterAt(p.x, base + (i % 3 === 2 ? 2.6 : 1.5), p.z);
+          ox = keep.ox; oz = keep.oz; di = keep.di;
+        } });
+      }
+    }
+    slots.sort((a, b) => a.order - b.order || a.f - b.f).forEach((sl) => sl.run());
+  }
   // comprimento aproximado do percurso (para o tempo-alvo dos ranks)
   let length = 0;
   for (let i = 1; i < pathPts.length; i++) length += Math.hypot(pathPts[i].x - pathPts[i - 1].x, pathPts[i].z - pathPts[i - 1].z);
@@ -1190,7 +1217,7 @@ export function buildLevel(scene, T, def = 7) {
       L.g.rotation.y = t * 1.6 + L.idx;
       L.g.position.y = L.pos.y + Math.sin(t * 2 + L.idx) * 0.15;
       L.orbit.rotation.y = -t * 2.4;
-      L.g.visible = !api.lettersOff && (!L.got || L.taken);
+      L.g.visible = !api.lettersOff && !L.got;
     }
   }
   let flash = 0, flashWait = 2.5;

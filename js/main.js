@@ -125,6 +125,22 @@ function saveLetters() { try { localStorage.setItem(LETTERS_KEY, JSON.stringify(
 let letterSet = loadLetters();
 const pending = new Set(); // letras pegas nesta corrida: só contam ao terminar a fase
 const bonusUnlocked = () => letterSet.size >= WORD.length;
+// cada fase tem o nome inteiro (12 letras): progresso e melhor pontuação guardados por fase.
+// Pontos: cada bolinha (semente) e cada letra vale 1 ponto; pegar o nome CRYPTORASTAS
+// completo numa corrida multiplica tudo por 1.000.
+const MULT_NOME = 1000;
+const phaseLettersKey = (r) => `rastax.letras.r${r}`, ptsKey = (r) => `rastax.pts.r${r}`;
+function loadPhaseLetters(r) {
+  try {
+    const v = JSON.parse(localStorage.getItem(phaseLettersKey(r)) || '[]');
+    return new Set(Array.isArray(v) ? v.filter((n) => Number.isInteger(n) && n >= 0 && n < WORD.length) : []);
+  } catch { return new Set(); }
+}
+function savePhaseLetters(r, set) { try { localStorage.setItem(phaseLettersKey(r), JSON.stringify([...set].sort((a, b) => a - b))); } catch { /* ok */ } }
+const loadPts = (r) => { try { return Math.max(0, Number(localStorage.getItem(ptsKey(r))) || 0); } catch { return 0; } };
+let phaseSet = new Set(); // letras já salvas da fase atual
+const runPoints = () => (seedsGot + pending.size) * (pending.size === WORD.length ? MULT_NOME : 1);
+const drawPts = () => { $('ptsCount').textContent = runPoints().toLocaleString('pt-BR'); };
 let seen = {};
 try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch { seen = {}; }
 function markSeen(k) { seen[k] = 1; try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* ok */ } }
@@ -171,13 +187,14 @@ function loadFase(i) {
   faseIdx = i;
   const lv = LEVELS[i];
   const th = THEMES[lv.theme];
+  phaseSet = loadPhaseLetters(lv.rankId);
   if (level) level.dispose();
   // murais com as palavras da música da fase
   const murals = !customSeed && lv.musica && lv.musica.murais ? makeMurals(lv.musica.murais, lv.seed, ANISO) : undefined;
   level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : {
     murals,
     seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th, palette: lv.paleta, metal: lv.metal, rise: lv.subida, float: lv.flutuante,
-    gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: letterSet,
+    gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: phaseSet,
   });
   level.par = lv.tempoAlvo || Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
   level.lettersOff = online.active;
@@ -222,8 +239,9 @@ function drawFasePicker(pending = false) {
   $('faseName').textContent = customSeed ? `Cidade ${customSeed}` : (locked ? '🔒 ' : '') + lv.name;
   $('faseSong').textContent = !customSeed && lv.musica ? `♪ ${lv.musica.artista} — ${lv.musica.titulo}` : '';
   const b = loadBest(lv.rankId);
-  const got = lv.letras.filter((k) => letterSet.has(k)).length;
-  const lettersTxt = lv.letras.length ? ` · letras ${lv.letras.map((k) => (letterSet.has(k) ? WORD[k] : '_')).join(' ')}` : '';
+  const ps = loadPhaseLetters(lv.rankId), bp = loadPts(lv.rankId);
+  const got = lv.letras.filter((k) => ps.has(k)).length;
+  const lettersTxt = lv.letras.length ? ` · letras ${got}/${lv.letras.length}${bp ? ` · ${bp.toLocaleString('pt-BR')} pts` : ''}` : '';
   $('faseBest').textContent = locked ? STORY.bonusTrancada : (b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name) + lettersTxt;
   $('fasePick').classList.toggle('lockedbonus', locked);
   $('btnPlay').disabled = locked;
@@ -451,6 +469,7 @@ function resetRun() {
   cpIndex = -1; falls = 0; seedsGot = 0; runTime = 0;
   level.resetSeeds(); level.resetCPs(); level.resetHints(); level.resetDynamic(); level.resetLetters();
   pending.clear();
+  $('ptsCount').textContent = '0';
   player.ext.set(0, 0, 0);
   drawWords();
   player.reset(level.start.pos, level.start.yaw);
@@ -494,7 +513,8 @@ function beginPlay() {
   cam.yaw = player.yaw; cam.pitch = 0.26;
   player.emote = null;
   state = 'play';
-  toast(lv.story && lv.letras.some((k) => !letterSet.has(k)) ? 'Chegue ao <b>PORTAL</b> · procure as <b>letras</b> escondidas' : 'Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
+  if (lv.dica) setTimeout(() => { if (state === 'play') toast(`<b>${lv.dica}</b>`, 3); }, 3400);
+  toast(!online.active && lv.letras.some((k) => !phaseSet.has(k)) ? 'Chegue ao <b>PORTAL</b> · pegue as letras <b>CRYPTORASTAS</b>' : 'Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
   if (!isTouch && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } }
 }
 
@@ -553,12 +573,20 @@ function finishRun() {
   $('fFase').textContent = `${lv.label} · ${lv.name}`;
   // letras: só contam agora, ao terminar a fase (e nunca no online)
   const before = letterSet.size;
-  if (!wasOnline) for (const k of pending) letterSet.add(k);
+  const run = new Set(pending), pts = wasOnline ? 0 : runPoints();
+  if (!wasOnline) {
+    for (const k of pending) { letterSet.add(k); phaseSet.add(k); }
+    savePhaseLetters(lv.rankId, phaseSet);
+  }
   pending.clear();
   if (letterSet.size !== before) saveLetters();
   const completed = before < WORD.length && letterSet.size === WORD.length;
-  $('fStory').textContent = lv.fim || '';
-  $('fLetters').innerHTML = !wasOnline && lv.letras.length ? lv.letras.map((k) => `<span class="${letterSet.has(k) ? 'got' : 'miss'}">${letterSet.has(k) ? WORD[k] : '?'}</span>`).join('') : '';
+  const bestPts = loadPts(lv.rankId), ptsRec = pts > bestPts;
+  if (ptsRec) { try { localStorage.setItem(ptsKey(lv.rankId), String(pts)); } catch { /* ok */ } }
+  $('fPts').textContent = pts.toLocaleString('pt-BR');
+  $('fPtsBox').hidden = wasOnline;
+  $('fStory').textContent = (lv.fim || '') + (wasOnline ? '' : `${lv.fim ? ' · ' : ''}${run.size === WORD.length ? 'NOME COMPLETO! ×1.000' : `${run.size}/12 letras`}${ptsRec ? ' · recorde de pontos' : bestPts ? ` · melhor ${bestPts.toLocaleString('pt-BR')}` : ''}`);
+  $('fLetters').innerHTML = !wasOnline && lv.letras.length ? lv.letras.map((k) => `<span class="${run.has(k) ? 'got' : phaseSet.has(k) ? 'old' : 'miss'}">${run.has(k) || phaseSet.has(k) ? WORD[k] : '?'}</span>`).join('') : '';
   const next = faseIdx + 1;
   $('btnNext').hidden = wasOnline || next >= LEVELS.length || (next === BONUS_INDEX && !bonusUnlocked());
   sendRun({ time: runTime, seeds: seedsGot, rank, fase: lv.rankId });
@@ -687,13 +715,16 @@ function play(dt) {
   }
   // letras do nome (só no modo solo)
   if (!onlineRace) for (const L of level.letters) {
-    if (L.got || L.taken) continue;
+    if (L.got) continue; // as já salvas (apagadas) também valem pontos de novo
     if (L.pos.distanceToSquared(pc.copy(player.pos).setY(player.pos.y + 0.9)) < 1.6 * 1.6) {
       L.got = true; pending.add(L.idx);
       audio.letter();
       fx.burst(L.pos, new THREE.Color(3, 2.4, 0.4), 50, 6);
       bigLetter(L.ch);
       drawWords();
+      drawPts();
+      $('ptsBox').classList.remove('bump'); void $('ptsBox').offsetWidth; $('ptsBox').classList.add('bump');
+      if (pending.size === WORD.length) toast('<b>CRYPTORASTAS</b> completo! Pontos ×1.000', 2.6, 'cp');
     }
   }
   if (onlineRace) sendMyState(dt);
@@ -703,7 +734,7 @@ function play(dt) {
     const s = level.seeds[i];
     if (s.taken) continue;
     if (s.pos.distanceToSquared(pc) < 1.25) {
-      level.takeSeed(i); seedsGot++; audio.collect();
+      level.takeSeed(i); seedsGot++; drawPts(); audio.collect();
       fx.burst(s.pos, SEED_COLS[s.c], 18, 3.5);
       const el = $('seedBox'); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
     }
@@ -927,12 +958,15 @@ function bigLetter(ch) {
 }
 
 // palavra CRYPTORASTAS: acesa (salva), piscando (pega nesta corrida) ou apagada
-function wordHtml(all = false) {
-  return `<span class="wordrow">${[...WORD].map((c, i) => `<i class="${all || letterSet.has(i) ? 'on' : pending.has(i) ? 'pend' : ''}">${c}</i>`).join('')}</span>`;
+// set: letras salvas (menu: o progresso geral; na corrida: as da fase)
+// hud: acesa = pega nesta corrida, meio apagada = já salva antes nesta fase
+function wordHtml(all = false, set = letterSet, hud = false) {
+  const cls = (i) => (hud ? (pending.has(i) ? 'on' : set.has(i) ? 'old' : '') : all || set.has(i) ? 'on' : pending.has(i) ? 'pend' : '');
+  return `<span class="wordrow">${[...WORD].map((c, i) => `<i class="${cls(i)}">${c}</i>`).join('')}</span>`;
 }
 function drawWords() {
   if (!$('hudWord')) return;
-  $('hudWord').innerHTML = wordHtml();
+  $('hudWord').innerHTML = wordHtml(false, phaseSet, true);
   $('hudWord').hidden = onlineRace || online.active;
   $('menuWord').innerHTML = wordHtml() + `<b>${letterSet.size}/${WORD.length}</b>`;
 }
