@@ -4,11 +4,14 @@
 // A fase 1 usa as chaves antigas (o ranking de antes continua valendo); as outras têm sufixo :fN.
 // Fases refeitas (história, desafios e bônus) usam ids novos 101–121 (sufixo :f101…:f121), então os tempos
 // antigos (1–20) ficam guardados sem se misturar com os percursos novos.
+// Ranking zerado de novo (fases com letras CRYPTORASTAS, pontos e desafios novos): ids 201–221.
+// Os ids 101–121 continuam aceitos e guardados, só não aparecem mais no jogo.
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { Redis } from '@upstash/redis';
 
 const FASES = 20;      // ids antigos
 const FASES_V2 = 21;   // ids novos: 101–120 (fases) e 121 (bônus Alto Dourado)
+const FASES_V3 = 21;   // ids atuais: 201–220 (fases) e 221 (bônus)
 const sfx = (f) => (f > 1 ? `:f${f}` : '');
 const BOARD = (f) => `rastax:rank:v1${sfx(f)}`;            // ZSET: membro = userId, score = tempo (menor é melhor)
 const USER = (id, f) => `rastax:user:${id}${sfx(f)}`;      // HASH com nome, avatar e detalhes da melhor corrida
@@ -16,6 +19,7 @@ function faseOf(request, body) {
   const q = Number(new URL(request.url).searchParams.get('fase'));
   const n = Math.round(Number(body?.fase) || q || 1);
   if (n >= 101 && n <= 100 + FASES_V2) return n;
+  if (n >= 201 && n <= 200 + FASES_V3) return n;
   return Math.min(FASES, Math.max(1, n));
 }
 const LIMIT = (id) => `rastax:rl:${id}`;   // trava anti-spam
