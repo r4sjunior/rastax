@@ -28,6 +28,13 @@ export class Weather {
     scene.add(this.rain);
     this.t = 0;
     this.type = 'poeira';
+    this.n = N; // gotas visíveis (perfil de qualidade)
+  }
+
+  // perfil de qualidade: fração da chuva (0–1)
+  setDensity(k) {
+    this.n = Math.max(1, Math.round(this.N * k));
+    this.rain.geometry.setDrawRange(0, this.n * 2);
   }
 
   set(type) {
@@ -44,7 +51,7 @@ export class Weather {
     if (!this.rain.visible) return;
     const W = 60, H = 30, fall = 26;
     const p = this.pos;
-    for (let i = 0; i < this.N; i++) {
+    for (let i = 0; i < this.n; i++) {
       const sx = this.seed[i * 3], sz = this.seed[i * 3 + 2];
       let y = this.seed[i * 3 + 1] - this.t * fall;
       y = ((y % H) + H) % H;

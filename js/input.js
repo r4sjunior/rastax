@@ -83,12 +83,15 @@ export class Input {
       e.preventDefault();
     }, { passive: false });
     bJump.addEventListener('touchstart', (e) => { this.touchJump = true; this.touchJumpPressed = true; e.preventDefault(); }, { passive: false });
-    bJump.addEventListener('touchend', () => { this.touchJump = false; });
+    // touchcancel (notificação, gesto do sistema) também solta o pulo
+    for (const ev of ['touchend', 'touchcancel']) bJump.addEventListener(ev, () => { this.touchJump = false; });
     bRun.addEventListener('touchstart', (e) => { this.touchSprint = !this.touchSprint; bRun.classList.toggle('on', this.touchSprint); e.preventDefault(); }, { passive: false });
   }
 
-  poll() {
+  // dt: duração do frame — a câmera pelo analógico gira na mesma velocidade a 60 ou 144 Hz
+  poll(dt = 1 / 60) {
     const k = this.keys;
+    const lookK = Math.min(dt, 1 / 20) * 60;
     let x = 0, y = 0;
     if (k.has('KeyW') || k.has('ArrowUp')) y += 1;
     if (k.has('KeyS') || k.has('ArrowDown')) y -= 1;
@@ -116,7 +119,7 @@ export class Input {
       const ax = dz(gp.axes[0] || 0), ay = dz(gp.axes[1] || 0);
       if (ax || ay) { x = ax; y = -ay; }
       const lx = dz(gp.axes[2] || 0), ly = dz(gp.axes[3] || 0);
-      if (lx || ly) { this.look.x += lx * 0.045; this.look.y += ly * 0.035; this.lastLookTime = performance.now(); }
+      if (lx || ly) { this.look.x += lx * 0.045 * lookK; this.look.y += ly * 0.035 * lookK; this.lastLookTime = performance.now(); }
       const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
       const prev = this.padPrev[gp.index] || [];
       const edge = (i) => b(i) && !prev[i];

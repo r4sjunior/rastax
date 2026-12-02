@@ -17,20 +17,22 @@ import { Player, PHYS, angDiff } from './player.js';
 import { Input } from './input.js';
 import { GameAudio } from './audio.js';
 import { FX } from './fx.js';
+import { Quality } from './quality.js';
 import * as Rank from './ranking.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
-const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+// celular/tablet: o ponteiro principal é o dedo. Notebook com tela de toque continua no modo desktop
+// (mouse, pointer lock e qualidade alta) e só mostra os botões de toque se a tela for tocada.
+const isTouch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches);
 const params = new URLSearchParams(location.search);
 if (isTouch) document.body.classList.add('touch');
+else addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
 
 // ---------- renderer ----------
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') });
-let PR = Math.min(devicePixelRatio, isTouch ? 1.25 : 1.5);
-renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -54,8 +56,6 @@ const hemi = new THREE.HemisphereLight(0x9fb0ff, 0x6b4a3a, 0.85);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc596, 3.3);
 sun.castShadow = true;
-const SM = isTouch ? 1024 : 2048;
-sun.shadow.mapSize.set(SM, SM);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 220 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.04;
@@ -63,23 +63,42 @@ scene.add(sun, sun.target);
 const rim = new THREE.DirectionalLight(0x8fb0ff, 1.1);
 scene.add(rim, rim.target);
 
-const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 });
+const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0 });
 const composer = new EffectComposer(renderer, rt);
-composer.setPixelRatio(PR);
-composer.setSize(innerWidth, innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.5, 0.55, 0.92);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
+// perfis de qualidade (resolução, sombra, bloom, MSAA, partículas) — ver js/quality.js
+const Q = new Quality({ renderer, composer, bloom, sun, scene, isTouch, onChange: (q) => drawQuality(q) });
+function drawQuality(q = Q) {
+  const a = document.getElementById('btnQual'), b = document.getElementById('btnQual2');
+  if (a) a.textContent = `⚙ ${q.label}`;
+  if (b) b.textContent = `QUALIDADE: ${q.label}`;
+}
+
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  Q.resize();
 });
 
 // ---------- estado ----------
 const input = new Input(canvas);
 const audio = new GameAudio();
+// faixa nova da playlist: crédito no rodapé por alguns segundos (link para a faixa no Audius)
+let npTimer = 0;
+audio.onTrack = (t) => {
+  const el = $('nowPlaying');
+  el.textContent = '';
+  const b = document.createElement('b'); b.textContent = '♪ ' + t.title;
+  const sm = document.createElement('small'); sm.textContent = (t.artist ? t.artist + ' · ' : '') + 'Audius';
+  el.append(b, sm);
+  el.href = t.url; el.title = 'Ouvir no Audius';
+  el.classList.add('show');
+  clearTimeout(npTimer);
+  npTimer = setTimeout(() => el.classList.remove('show'), 6000);
+};
 let level, player, fx;
 let state = 'loading';
 let gameTime = 0, runTime = 0, worldTime = 0;
@@ -212,7 +231,9 @@ function drawFasePicker(pending = false) {
 
 // ---------- personagens ----------
 // RASTA 01 é a skin original (ME003); 02–08 vêm de Personagens/RASTA0N/RASTA0N.glb (só os clipes do jogo)
-const CHARS = CHARACTERS.map((c) => ({ ...c, name: c.nome }));
+// retratos: imagens estáticas (assets/retratos/) — o modelo 3D só baixa quando o personagem é escolhido.
+// Para refazer os retratos depois de mudar um personagem: abra o jogo com ?retratos (ver README).
+const CHARS = CHARACTERS.map((c) => ({ ...c, name: c.nome, portrait: `assets/retratos/${c.id}.webp` }));
 let charIdx = 0;
 {
   let saved = params.get('char');
@@ -255,6 +276,9 @@ async function boot() {
   setLoading(0.12, 'Erguendo os prédios…');
   fx = new FX(scene, T);
   weather = new Weather(scene, fx, isTouch);
+  Q.extra.push((k) => { fx.setDensity(k); weather.setDensity(k); });
+  fx.setDensity(Q.p.particles); weather.setDensity(Q.p.particles);
+  drawQuality();
   loadFase(faseIdx);
   const prog = (e) => { if (e.total) setLoading(0.15 + 0.8 * (e.loaded / e.total), 'Chamando o rasta…'); };
   let gltf;
@@ -278,27 +302,40 @@ async function boot() {
   if (!seen.intro && !params.has('auto') && !params.get('sala')) showStory(STORY.intro, () => { markSeen('intro'); $('title').classList.add('show'); });
   else $('title').classList.add('show');
   if (params.has('auto')) startGame();
-  preloadAllChars();
+  if (params.has('retratos')) renderAllPortraits();
   if (params.get('sala')) openOnline(params.get('sala'));
-  window.__rastax = { get player() { return player; }, get level() { return level; }, selectChar, selectFase, loadFase, online, remotes, cam, get state() { return state; }, teleport, startGame, input, audio, get letters() { return letterSet; }, pending, finishRun, LEVELS, get story() { return storyQ; } };
+  window.__rastax = { get player() { return player; }, get level() { return level; }, selectChar, selectFase, loadFase, online, remotes, cam, get state() { return state; }, teleport, startGame, input, audio, get letters() { return letterSet; }, pending, finishRun, LEVELS, get story() { return storyQ; }, Q };
 }
 
 // ---------- seleção de personagem (tela inicial) ----------
 let charBusy = false, charWant = -1;
-// miniaturas: cada personagem é renderizado uma vez (busto, de frente) num renderer pequeno à parte
+// miniaturas: retratos estáticos (sem baixar os modelos). Se a imagem faltar, fica o número.
+const thumbs = CHARS.map((c) => c.portrait);
+// ?retratos: gera os retratos de novo (busto, de frente) num renderer à parte, que é liberado no fim.
+// O resultado fica em window.__retratos (id → dataURL webp) e cada um é baixado como arquivo.
 let thumbR = null, thumbScene, thumbCam;
-const thumbs = [];
+const TW = 256, TH = 320;
+async function renderAllPortraits() {
+  const out = {};
+  for (const c of CHARS) {
+    try { out[c.id] = makeThumb(await loadChar(c)); } catch (err) { console.warn('retrato falhou', c.id, err); }
+  }
+  thumbR.dispose(); thumbR.forceContextLoss(); thumbR = null;
+  window.__retratos = out;
+  for (const [id, url] of Object.entries(out)) { const a = document.createElement('a'); a.href = url; a.download = `${id}.webp`; a.click(); }
+  console.log('[retratos] prontos:', Object.keys(out).join(', '));
+}
 function makeThumb(gltf) {
   if (!thumbR) {
     thumbR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-    thumbR.setPixelRatio(1); thumbR.setSize(128, 160);
+    thumbR.setPixelRatio(1); thumbR.setSize(TW, TH);
     thumbR.toneMapping = THREE.ACESFilmicToneMapping;
     thumbScene = new THREE.Scene();
     thumbScene.add(new THREE.HemisphereLight(0xffe6cc, 0x4a2a3a, 1.5));
     const key = new THREE.DirectionalLight(0xffc596, 2.6); key.position.set(1.6, 2.6, 4);
     const back = new THREE.DirectionalLight(0x8fb0ff, 1.4); back.position.set(-2, 2, -3);
     thumbScene.add(key, back);
-    thumbCam = new THREE.PerspectiveCamera(30, 128 / 160, 0.1, 50);
+    thumbCam = new THREE.PerspectiveCamera(30, TW / TH, 0.1, 50);
   }
   const m = cloneSkinned(gltf.scene);
   m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); m.scale.setScalar(1);
@@ -315,17 +352,10 @@ function makeThumb(gltf) {
   thumbCam.position.set(0, 1.32, 2.5);
   thumbCam.lookAt(0, 1.2, 0);
   thumbR.render(thumbScene, thumbCam);
-  const url = thumbR.domElement.toDataURL('image/png');
+  const url = thumbR.domElement.toDataURL('image/webp', 0.9);
   thumbScene.remove(m);
   mixer.stopAllAction();
   return url;
-}
-function setThumb(i, gltf) {
-  if (thumbs[i]) return;
-  try { thumbs[i] = makeThumb(gltf); } catch (err) { console.warn('miniatura falhou', err); return; }
-  const b = $('chThumbs').children[i];
-  if (b) { b.textContent = ''; const img = new Image(); img.src = thumbs[i]; img.alt = CHARS[i].name; b.appendChild(img); }
-  if (i === charIdx) drawCharPicker($('charPick').classList.contains('busy'));
 }
 function buildCharThumbs() {
   const wrap = $('chThumbs');
@@ -335,17 +365,16 @@ function buildCharThumbs() {
     b.className = 'chthumb';
     b.title = c.name;
     b.setAttribute('aria-label', c.name);
-    b.textContent = String(i + 1).padStart(2, '0');
+    const img = new Image();
+    img.alt = c.name; img.decoding = 'async';
+    img.onerror = () => { b.textContent = String(i + 1).padStart(2, '0'); thumbs[i] = null; if (i === charIdx) drawCharPicker($('charPick').classList.contains('busy')); };
+    img.src = c.portrait;
+    b.appendChild(img);
     b.addEventListener('click', () => selectChar(i));
+    // mouse em cima: já começa a baixar o modelo (a troca fica mais rápida)
+    b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') loadChar(c).catch(() => {}); });
     wrap.appendChild(b);
   });
-}
-// baixa os outros personagens em segundo plano, um por vez, só para gerar as miniaturas
-async function preloadAllChars() {
-  for (let k = 0; k < CHARS.length; k++) {
-    const i = (charIdx + k) % CHARS.length;
-    try { setThumb(i, await loadChar(CHARS[i])); } catch { /* tenta de novo ao selecionar */ }
-  }
 }
 function drawCharPicker(loading = false) {
   $('chName').textContent = CHARS[charIdx].name;
@@ -368,7 +397,6 @@ async function selectChar(i) {
   const c = CHARS[i];
   try {
     const gltf = await loadChar(c);
-    setThumb(i, gltf);
     if (charWant < 0 && state === 'title') swapPlayer(gltf);
     try { localStorage.setItem('rastax.char', c.id); } catch { /* sem storage */ }
     online.char = c.id;
@@ -379,9 +407,6 @@ async function selectChar(i) {
   charBusy = false;
   if (charWant >= 0) { const w = charWant; charWant = -1; selectChar(w); return; }
   drawCharPicker(false);
-  // já baixa os vizinhos para a próxima troca ser instantânea
-  loadChar(CHARS[(i + 1) % CHARS.length]).catch(() => {});
-  loadChar(CHARS[(i - 1 + CHARS.length) % CHARS.length]).catch(() => {});
 }
 function swapPlayer(gltf) {
   const old = player;
@@ -626,7 +651,7 @@ function handleEvents() {
 }
 
 function play(dt) {
-  const inp = input.poll();
+  const inp = input.poll(dt);
   if (inp.pause) { setPause(true); return; }
   if (inp.mute) toggleMute();
   if (inp.respawn) respawn(false);
@@ -706,17 +731,23 @@ function toggleMute() {
 }
 
 let last = performance.now(), pickDir = 0, pickDirY = 0;
+// ?fps: medidor na tela (FPS, tempo de frame, perfil e resolução) para comparar antes/depois
+const fpsEl = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fpsMeter' }) : null;
+let fpsAcc = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const dt = Math.min((now - last) / 1000, 1 / 20);
+  const rawDt = (now - last) / 1000;
+  const dt = Math.min(rawDt, 1 / 20);
   last = now;
+  Q.tick(rawDt);
+  if (fpsEl && (fpsAcc += rawDt) > 0.5) { fpsAcc = 0; fpsEl.textContent = `${Math.round(Q.fps)} FPS · ${(Q.ft * 1000).toFixed(1)} ms · ${Q.label} · res ${Math.round(Q.pixelRatio() * 100)}%`; }
   if (state === 'loading') return;
   worldTime += dt;
   sky.material.uniforms.time.value = worldTime;
   if (storyQ) tickStory(dt);
   if (state === 'play' && !storyQ) play(dt);
   else {
-    const inp = input.poll();
+    const inp = input.poll(dt);
     if (storyQ) { if (inp.jumpPressed || inp.pause) advanceStory(); inp.x = inp.y = 0; }
     if (state === 'pause' && inp.pause) setPause(false);
     // ←/→ trocam o personagem e ↑/↓ a fase na tela inicial (teclado ou controle)
@@ -740,7 +771,29 @@ renderer.setAnimationLoop(() => {
   updateCamera(dt);
   updateSkyFx(dt);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
-  composer.render();
+  if (!glLost) { if (Q.p.post) composer.render(); else renderer.render(scene, camera); }
+});
+
+// ---------- robustez: GPU perdida e aba em segundo plano ----------
+// celular sem memória pode derrubar o contexto WebGL: espera ele voltar e refaz o mapa de ambiente
+let glLost = false;
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  glLost = true;
+  if (state === 'play') setPause(true);
+  toast('Recuperando os gráficos…', 30);
+}, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  glLost = false;
+  if (level) applyTheme(THEMES[LEVELS[faseIdx].theme]);
+  toast('Gráficos de volta!', 1.6);
+}, false);
+// aba escondida ou app em segundo plano: pausa a corrida solo e cala o som
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (state === 'play' && !onlineRace) setPause(true);
+    audio.pause(true);
+  } else if (state !== 'pause') audio.pause(false);
 });
 
 // ---------- ranking (Clerk + /api/ranking) ----------
@@ -821,6 +874,7 @@ $('btnCopy').addEventListener('click', () => {
 });
 $('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(); toggleMute(); });
 $('btnPauseT').addEventListener('click', () => setPause(true));
+for (const id of ['btnQual', 'btnQual2']) $(id).addEventListener('click', (e) => { e.stopPropagation(); audio.click(); Q.cycle(); toast(`Qualidade: <b>${Q.label}</b>`, 1.6); });
 addEventListener('keydown', (e) => {
   if (uiBusy(e)) { if (e.code === 'Escape') $('rankPanel').classList.remove('show'); return; }
   if (storyQ) { if (storyQ.t > 0.3) advanceStory(); e.preventDefault(); return; }

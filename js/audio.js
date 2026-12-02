@@ -5,6 +5,8 @@
 //   f4    steppers dub com trovões (76)             f5    digital dub / dancehall 8-bit (90)
 //   f6    nyabinghi que cresce até a banda cheia    bonus remix festivo dos temas (96)
 //   race  drum & bass com sotaque reggae (174) — fases de desafio
+import { AudiusMusic } from './musica.js';
+
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const PENTA = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24];
 
@@ -66,7 +68,7 @@ const TRACKS = {
 };
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; }
+  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; this.ext = null; this.onTrack = () => {}; }
 
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
@@ -95,8 +97,33 @@ export class GameAudio {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 
     this.out = this.music;
-    this.startTrack(this.mode, c.currentTime + 0.15, false);
     this.timer = setInterval(() => this.schedule(), 25);
+    // trilha: playlist do Audius (js/musica.js); a música gerada entra se ele falhar ou demorar
+    if (!/[?&]musica=gerada/.test(location.search)) {
+      try {
+        const ext = (this.ext = new AudiusMusic(c, this.music));
+        ext.mode = this.mode;
+        ext.onActive = () => this.fadeProcedural();
+        ext.onFail = (wasPlaying) => { if (!this.liveTracks()) this.startTrack(this.mode, c.currentTime + 0.06, wasPlaying); };
+        ext.onTrack = (t) => this.onTrack(t);
+        setTimeout(() => { if (!ext.active && !this.liveTracks()) this.startTrack(this.mode, c.currentTime + 0.06, true); }, 4000);
+        return;
+      } catch (e) { console.warn('[música]', e); this.ext = null; }
+    }
+    this.startTrack(this.mode, c.currentTime + 0.15, false);
+  }
+
+  liveTracks() { return this.tracks.some((tr) => !tr.dying); }
+  // some com as trilhas geradas (crossfade de ~1,5 s)
+  fadeProcedural() {
+    const t = this.ctx.currentTime;
+    for (const tr of this.tracks) {
+      if (tr.dying) continue;
+      tr.dying = t + 1.6;
+      tr.gain.gain.cancelScheduledValues(t);
+      tr.gain.gain.setValueAtTime(Math.max(0.0001, tr.gain.gain.value), t);
+      tr.gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    }
   }
 
   startTrack(name, at, fade = true) {
@@ -118,19 +145,16 @@ export class GameAudio {
     if (mode === this.mode) return;
     this.mode = mode;
     if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    for (const tr of this.tracks) {
-      if (tr.dying) continue;
-      tr.dying = t + 1.6;
-      tr.gain.gain.cancelScheduledValues(t);
-      tr.gain.gain.setValueAtTime(Math.max(0.0001, tr.gain.gain.value), t);
-      tr.gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    if (this.ext && !this.ext.failed) {
+      this.ext.setMode(mode);
+      if (this.ext.active || !this.liveTracks()) return; // Audius tocando (ou ainda chegando)
     }
-    this.startTrack(mode, t + 0.06, true);
+    this.fadeProcedural();
+    this.startTrack(mode, this.ctx.currentTime + 0.06, true);
   }
 
   setMuted(m) { this.muted = m; if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05); }
-  pause(p) { if (!this.ctx) return; if (p) this.ctx.suspend(); else this.ctx.resume(); }
+  pause(p) { if (!this.ctx) return; if (p) this.ctx.suspend(); else this.ctx.resume(); if (this.ext) this.ext.pause(p); }
   intensity(v) { this.drive = v; }
 
   schedule() {

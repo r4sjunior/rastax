@@ -1265,6 +1265,7 @@ export function buildLevel(scene, T, def = 7) {
     const mats = new Set(), texs = new Set();
     group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
+      if (o.isInstancedMesh) o.dispose(); // libera os buffers de instância na GPU
       if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
     });
     for (const m of mats) {

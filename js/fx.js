@@ -40,7 +40,14 @@ export class FX {
     this.motes.frustumCulled = false;
     scene.add(this.motes);
     this.M = M;
+    this.Mn = M; // pólen visível (perfil de qualidade)
     this.t = 0;
+  }
+
+  // perfil de qualidade: fração do pólen no ar (0–1)
+  setDensity(k) {
+    this.Mn = Math.max(1, Math.round(this.M * k));
+    this.motes.geometry.setDrawRange(0, this.Mn);
   }
 
   puff(pos, n = 6, size = 1, spread = 2) {
@@ -93,7 +100,7 @@ export class FX {
 
     // pólen segue a câmera em uma caixa que se repete
     const W = 50, Hh = 24;
-    for (let i = 0; i < this.M; i++) {
+    for (let i = 0; i < this.Mn; i++) {
       let x = this.mp[i * 3], y = this.mp[i * 3 + 1], z = this.mp[i * 3 + 2];
       x += Math.sin(this.t * 0.3 + i) * 0.15 * dt + 0.3 * dt;
       y += Math.cos(this.t * 0.5 + i * 1.3) * 0.12 * dt + (this.moteRise || 0) * dt;

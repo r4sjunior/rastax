@@ -5,6 +5,7 @@ Jogo de parkour 3D no navegador (Three.js), com um rasta voxel correndo, pulando
 - **Jogar local:** `JOGAR.bat` (ou `node tools/serve.mjs 5173`) e abra http://localhost:5173
 - **Controles:** WASD mover · Mouse câmera · Espaço pular · Shift correr · R checkpoint · M som · Esc pausa. Controle PS/Xbox e toque no celular também funcionam.
 - **Personagem:** `ME003/` — skin rasta (Tripo) com as animações do avatar VoxEdit `ME002/` retargetadas (ver `ME003/LEIA-ME.md`). Visualizador em `/ME003/viewer.html`.
+- **Retratos da seleção:** imagens estáticas em `assets/retratos/<id>.webp` — o jogo só baixa o modelo 3D do rasta escolhido. Mudou um personagem? Abra `http://localhost:5173/?retratos`: o jogo renderiza os 8 retratos e baixa os arquivos `.webp` para você copiar para `assets/retratos/`.
 
 - **Fases:** 20 fases (`js/levels.js`) com 5 climas (pôr do sol, noite, amanhecer, tempestade, neon) e dificuldade crescente — vãos maiores, pilares menores, vigas finas, plataformas mais rápidas e trechos novos (torre, escadaria, zigue-zague, salto até a borda, plataforma dupla). ↑/↓ escolhem a fase na tela inicial; `?fase=N` abre direto.
 - **Música:** tudo gerado em tempo real (`js/audio.js`): reggae no menu e tema drum & bass a 174 BPM na corrida, com o baixo abrindo conforme a velocidade.
