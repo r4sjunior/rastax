@@ -94,6 +94,28 @@ export async function refreshTop() {
   return lastTop;
 }
 
+// ---------- anti-fraude: ticket no começo da corrida, resultado assinado na chegada ----------
+let ticket = null; // { fase, tk }
+/** Pede ao servidor o ticket da corrida que está começando (sem login; falha em silêncio se offline). */
+export async function startTicket(n) {
+  ticket = null;
+  try {
+    const r = await fetch(`${API}?op=ticket&fase=${n}`, { headers: { accept: 'application/json' }, cache: 'no-store' });
+    const d = await r.json();
+    if (r.ok && d.ticket) ticket = { fase: n, tk: d.ticket };
+  } catch { /* offline: a corrida não vai para o ranking */ }
+}
+// na chegada: o servidor confere o tempo e devolve o resultado assinado
+async function stampRun(run) {
+  if (!ticket || ticket.fase !== run.fase) return null;
+  const tk = ticket.tk; ticket = null;
+  try {
+    const r = await fetch(`${API}?op=stamp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: tk, time: run.time }) });
+    const d = await r.json().catch(() => ({}));
+    return r.ok && d.stamp ? d.stamp : { error: d.error || 'HTTP ' + r.status };
+  } catch { return null; }
+}
+
 /**
  * Envia uma corrida. Sem login, guarda para enviar assim que o jogador entrar.
  * Retorna { status: 'saved'|'pending'|'offline'|'error', ... }.
@@ -101,6 +123,13 @@ export async function refreshTop() {
 export async function submitRun(run) {
   await initRanking();
   if (!clerk) return { status: 'offline' };
+  // o resultado é carimbado pelo servidor já na chegada (vale mesmo se o login vier depois)
+  if (!run.stamp) {
+    const st = await stampRun(run);
+    if (!st) return { status: 'error', error: 'Sem conexão com o ranking nesta corrida.' };
+    if (st.error) return { status: 'error', error: st.error };
+    run = { ...run, stamp: st };
+  }
   if (!clerk.user) {
     try { sessionStorage.setItem(PENDING, JSON.stringify(run)); } catch { /* sem storage */ }
     return { status: 'pending' };

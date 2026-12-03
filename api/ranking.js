@@ -6,6 +6,13 @@
 // antigos (1–20) ficam guardados sem se misturar com os percursos novos.
 // Ranking zerado de novo (fases com letras CRYPTORASTAS, pontos e desafios novos): ids 201–221.
 // Os ids 101–121 continuam aceitos e guardados, só não aparecem mais no jogo.
+//
+// Anti-fraude (o servidor mede o tempo, o cliente não decide sozinho):
+// GET  ?op=ticket&fase=N → ticket assinado (HMAC) com a hora em que a corrida começou
+// POST ?op=stamp         → { ticket, time } na chegada: o servidor confere com o relógio dele e devolve o
+//                          resultado assinado (o tempo não passa do decorrido e pausa acima de 20 s conta)
+// POST (enviar)          → { stamp } com login: cada corrida só entra uma vez no ranking
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { Redis } from '@upstash/redis';
 
@@ -26,6 +33,25 @@ const LIMIT = (id) => `rastax:rl:${id}`;   // trava anti-spam
 const TOP_N = 10;
 const MIN_TIME = 20;                       // segundos — abaixo disso não é uma corrida plausível
 const MAX_TIME = 60 * 60;
+const GRACE = 20;                          // s de pausa que não contam no tempo do ranking
+const SLACK = 5;                           // s de folga de rede para cima
+const TICKET_TTL = 2 * 3600 * 1000;        // corrida mais longa aceita (ms)
+const STAMP_TTL = 24 * 3600 * 1000;        // prazo para enviar depois de fazer login (ms)
+const USED = (n) => `rastax:tk:${n}`;      // resultado já enviado (uso único)
+
+// assinatura dos tickets: segredo próprio ou, na falta, derivado da chave secreta do Clerk
+const SIGN_KEY = process.env.RANK_SECRET || (process.env.CLERK_SECRET_KEY ? 'rastax:' + process.env.CLERK_SECRET_KEY : '');
+const b64 = (s) => Buffer.from(s).toString('base64url');
+const mac = (data) => createHmac('sha256', SIGN_KEY).update(data).digest('base64url');
+function sign(obj) { const data = b64(JSON.stringify(obj)); return `${data}.${mac(data)}`; }
+function unsign(tok) {
+  if (!SIGN_KEY || typeof tok !== 'string' || tok.length > 600) return null;
+  const [data, sig] = tok.split('.');
+  if (!data || !sig) return null;
+  const a = Buffer.from(sig), e = Buffer.from(mac(data));
+  if (a.length !== e.length || !timingSafeEqual(a, e)) return null;
+  try { return JSON.parse(Buffer.from(data, 'base64url').toString()); } catch { return null; }
+}
 
 const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '';
 const secretKey = process.env.CLERK_SECRET_KEY || '';
@@ -59,6 +85,10 @@ async function readTop(f) {
 }
 
 export async function GET(request) {
+  if (new URL(request.url).searchParams.get('op') === 'ticket') {
+    if (!SIGN_KEY) return json({ error: 'Ranking sem chave de assinatura.' }, 503);
+    return json({ ticket: sign({ k: 't', f: faseOf(request), t: Date.now(), n: randomBytes(9).toString('base64url') }) }, 200, { 'cache-control': 'no-store' });
+  }
   try {
     const top = await readTop(faseOf(request));
     return json({ top, config: { publishableKey } }, 200, { 'cache-control': 'public, s-maxage=10, stale-while-revalidate=30' });
@@ -67,7 +97,22 @@ export async function GET(request) {
   }
 }
 
+// chegada: confere o tempo com o relógio do servidor e devolve o resultado assinado (sem login)
+async function stamp(request) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'JSON inválido.' }, 400); }
+  const tk = unsign(body?.ticket);
+  const now = Date.now();
+  if (!tk || tk.k !== 't' || now - tk.t > TICKET_TTL) return json({ error: 'Corrida sem ticket válido.' }, 422);
+  const claimed = Math.round(Number(body?.time) * 100) / 100;
+  const elapsed = (now - tk.t) / 1000;
+  if (!Number.isFinite(claimed) || claimed < MIN_TIME || claimed > MAX_TIME || claimed > elapsed + SLACK) return json({ error: 'Tempo fora do permitido.' }, 422);
+  const time = Math.round(Math.max(claimed, elapsed - GRACE) * 100) / 100;
+  return json({ stamp: sign({ k: 's', f: tk.f, time, n: tk.n, at: now }), time }, 200, { 'cache-control': 'no-store' });
+}
+
 export async function POST(request) {
+  if (new URL(request.url).searchParams.get('op') === 'stamp') return stamp(request);
   if (!secretKey) return json({ error: 'Clerk não configurado no servidor.' }, 503);
   const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!token) return json({ error: 'Faça login para entrar no ranking.' }, 401);
@@ -87,17 +132,23 @@ export async function POST(request) {
   // 2) valida a corrida
   let body;
   try { body = await request.json(); } catch { return json({ error: 'JSON inválido.' }, 400); }
-  const time = Math.round(Number(body?.time) * 100) / 100;
+  // o tempo vem do resultado assinado pelo servidor na chegada (nunca direto do cliente)
+  const st = unsign(body?.stamp);
+  if (!st || st.k !== 's' || Date.now() - st.at > STAMP_TTL) return json({ error: 'Resultado inválido ou vencido. Atualize a página e corra de novo.' }, 422);
+  const time = st.time;
   const seeds = Math.max(0, Math.min(999, Math.floor(Number(body?.seeds) || 0)));
   const rank = ['S', 'A', 'B', 'C'].includes(body?.rank) ? body.rank : '';
   if (!Number.isFinite(time) || time < MIN_TIME || time > MAX_TIME) return json({ error: 'Tempo fora do permitido.' }, 422);
-  const f = faseOf(request, body);
+  const f = st.f;
 
   try {
     const r = db();
     // anti-spam: no máximo um envio a cada 10s por usuário
     const ok = await r.set(LIMIT(userId), 1, { nx: true, ex: 10 });
     if (!ok) return json({ error: 'Calma! Tente de novo em alguns segundos.' }, 429);
+    // cada corrida (ticket) entra uma vez só
+    const fresh = await r.set(USED(st.n), userId, { nx: true, ex: 26 * 3600 });
+    if (!fresh) return json({ error: 'Essa corrida já foi enviada.' }, 409);
 
     // 3) dados públicos do jogador vindos do Clerk (nunca do cliente)
     const clerk = createClerkClient({ secretKey, publishableKey });

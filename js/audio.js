@@ -141,6 +141,12 @@ export class GameAudio {
   }
 
   // troca a trilha com crossfade (a antiga some em ~1,5 s enquanto a nova entra)
+  // tempo (s) da faixa do Audius tocando agora, ou null (música gerada / sem áudio)
+  songTime() {
+    const e = this.ext;
+    return e && e.active && e.cur && !e.cur.el.paused ? e.cur.el.currentTime : null;
+  }
+
   // mode: trilha gerada (fallback) · song: id da faixa da fase no Audius
   setMusic(mode, song = null) {
     if (mode === this.mode && song === this.song) return;

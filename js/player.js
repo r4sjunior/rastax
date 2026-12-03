@@ -48,6 +48,7 @@ export class Player {
     this.vel = new THREE.Vector3();
     this.ext = new THREE.Vector3(); // vento da fase (m/s), soma ao movimento sem mudar a velocidade do rasta
     this.gScale = 1;                // gravidade da fase (bônus: mais leve)
+    this.sMul = 1;                  // velocidade da fase (efeito da música)
     this.yaw = 0;
     this.state = 'move';
     this.ground = null;
@@ -220,7 +221,7 @@ export class Player {
     let mag = Math.hypot(mx, mz);
     if (mag > 1) { mx /= mag; mz /= mag; mag = 1; }
     const sprint = inp.sprint;
-    const top = sprint ? PHYS.SPRINT : PHYS.RUN;
+    const top = (sprint ? PHYS.SPRINT : PHYS.RUN) * this.sMul;
     const wasGround = !!this.lastGround;
 
     // telhado molhado/calha: quase sem atrito

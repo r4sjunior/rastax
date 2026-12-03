@@ -14,13 +14,13 @@ export const STORY = {
 
   // abertura e linha de fim de cada fase da história (n = número da fase)
   fases: {
-    1: { abertura: 'A Hora Dourada começou. Aprende o caminho.', fim: 'Primeiras letras do nome. Tem mais lá na frente.' },
-    2: { abertura: 'Pisa leve. Roupa no varal também é chão.', fim: 'A favela abriu caminho pra Tribo.' },
-    3: { abertura: 'A luz acabou. Os drones voltaram.', fim: 'Passou debaixo do olho de Babilônia.' },
-    4: { abertura: 'Telha molhada não perdoa.', fim: 'A chuva lavou o caminho.' },
-    5: { abertura: 'Agora é dentro da casa deles.', fim: 'O Sistema não segura a Tribo.' },
-    6: { abertura: 'Último telhado. Depois disso, amanhece.', fim: 'A cidade lembrou de nós. Amanheceu.' },
-    bonus: { abertura: 'Aqui o nome da Tribo brilha pra sempre.', fim: 'O nome da Tribo brilha no Alto Dourado.' },
+    1: { abertura: 'Os CryptoRastas estão chegando. Aprende o caminho.', fim: 'A Tribo chegou. As primeiras letras são nossas.' },
+    2: { abertura: 'Bam bam! Roupa no varal também é chão.', fim: 'A favela dançou e abriu caminho pra Tribo.' },
+    3: { abertura: 'Rumo à lua. Aqui em cima o pulo vai longe.', fim: 'Passou debaixo do olho de Babilônia, a caminho da lua.' },
+    4: { abertura: 'O mundo é rasta. Nem a chuva de Babilônia segura.', fim: 'A chuva lavou o caminho.' },
+    5: { abertura: 'Dread digital: agora é dentro da casa deles.', fim: 'O Sistema não segura a Tribo.' },
+    6: { abertura: 'Vai sem medo. Último telhado antes do amanhecer.', fim: 'A cidade lembrou de nós. Amanheceu.' },
+    bonus: { abertura: 'All time high: aqui o nome da Tribo brilha pra sempre.', fim: 'O nome da Tribo brilha no ponto mais alto.' },
   },
 
   // palavra completa (tela especial) e final da fase 6

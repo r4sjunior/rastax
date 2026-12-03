@@ -192,10 +192,12 @@ export async function POST(request) {
 
     if (op === 'finish') {
       const m = room.meta;
-      const time = Math.round(num(b.time) * 100) / 100;
-      // o tempo não pode ser menor do que o relógio do servidor permite
+      const claimed = Math.round(num(b.time) * 100) / 100;
+      // o relógio do servidor manda: o tempo não passa do decorrido e não fica mais de 3 s abaixo dele
+      // (folga da latência). Antes só o limite de cima era checado e dava para mandar um tempo menor.
       const elapsed = (now - m.startAt) / 1000;
-      if (m.status !== 'race' || num(b.race) !== m.race || !(time > 5) || time > elapsed + 2) return json({ error: 'Chegada inválida.' }, 422);
+      if (m.status !== 'race' || num(b.race) !== m.race || !(claimed > 5) || claimed > elapsed + 2) return json({ error: 'Chegada inválida.' }, 422);
+      const time = Math.round(Math.max(claimed, elapsed - 3) * 100) / 100;
       if (!room.fins[pid] || room.fins[pid].race !== m.race) {
         room.fins[pid] = { race: m.race, time };
         await r.hset(ROOM(code), { [`f:${pid}`]: room.fins[pid] });

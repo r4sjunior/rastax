@@ -10,6 +10,30 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <script>
+    // se algo quebrar antes do jogo abrir (sem WebGL, CDN fora do ar, modelo que não carrega),
+    // a tela de carregamento explica em vez de ficar parada
+    (function () {
+      var shown = false;
+      function fail(why) {
+        var l = document.getElementById('loading'), t = document.getElementById('loadtxt');
+        if (shown || !l || !t || l.classList.contains('hide')) return;
+        shown = true;
+        var gl = false; try { gl = !!document.createElement('canvas').getContext('webgl2'); } catch (e) { /* sem WebGL */ }
+        t.textContent = gl ? 'Não deu para abrir o jogo. Confira a internet e recarregue a página.' : 'Este navegador não tem WebGL 2, que o jogo precisa. Tente o Chrome, Edge, Firefox ou Safari atualizados.';
+        t.style.whiteSpace = 'normal'; t.style.maxWidth = '320px'; t.style.margin = '12px auto 0';
+        console.error('RASTAX não abriu:', why);
+      }
+      window.addEventListener('error', function (e) {
+        // só erros do próprio jogo ou do three.js (scripts de terceiros, como o login, não travam a abertura)
+        var f = e.filename || '';
+        if (!f || (f.indexOf(location.origin) !== 0 && f.indexOf('cdn.jsdelivr.net/npm/three') < 0)) return;
+        fail(e.message || e);
+      });
+      window.addEventListener('unhandledrejection', function (e) { fail(e.reason); });
+      window.addEventListener('load', function () { setTimeout(function () { fail('tempo esgotado'); }, 45000); });
+    })();
+  </script>
   <script type="importmap">
   { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",

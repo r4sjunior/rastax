@@ -51,7 +51,8 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 const envScene = new THREE.Scene();
 const envSky = createSky(50, sunDir);
 envScene.add(envSky);
-scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+let envRT = pmrem.fromScene(envScene, 0.04); // guardado para liberar o render target inteiro ao trocar de céu
+scene.environment = envRT.texture;
 scene.environmentIntensity = 0.55;
 const hemi = new THREE.HemisphereLight(0x9fb0ff, 0x6b4a3a, 0.85);
 scene.add(hemi);
@@ -66,6 +67,14 @@ scene.add(rim, rim.target);
 
 const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0 });
 const composer = new EffectComposer(renderer, rt);
+// compila os shaders da cena do jeito que o quadro desenha: com pós-processamento a cena vai para o
+// render target do composer (sem tone mapping, cor linear). Compilar sem ele gera outras variantes e o
+// 1º quadro recompila tudo (~1 s de engasgo ao trocar de fase).
+function compileScene(async = false) {
+  const prev = renderer.getRenderTarget();
+  renderer.setRenderTarget(Q.p.post ? composer.readBuffer : null);
+  try { return async ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera); } finally { renderer.setRenderTarget(prev); }
+}
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.5, 0.55, 0.92);
 composer.addPass(bloom);
@@ -168,9 +177,11 @@ function applyTheme(th) {
   rim.color.setHex(th.rim);
   renderer.toneMappingExposure = th.exposure;
   scene.environmentIntensity = th.env;
-  const old = scene.environment;
-  scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  if (old) old.dispose();
+  // libera o render target do mapa de ambiente anterior (só .texture.dispose() deixava 1 textura por troca)
+  const old = envRT;
+  envRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+  old.dispose();
 }
 // só a luz e o céu (sem refazer o mapa de ambiente): usado no amanhecer da fase 6
 function applyThemeLite(th) {
@@ -188,7 +199,9 @@ function loadFase(i) {
   const lv = LEVELS[i];
   const th = THEMES[lv.theme];
   phaseSet = loadPhaseLetters(lv.rankId);
-  if (level) level.dispose();
+  // a fase anterior só é liberada depois que a nova existir: os materiais novos reaproveitam os shaders
+  // já compilados (liberar antes descartava os programas e o 1º quadro recompilava tudo: ~1 s de engasgo)
+  const oldLevel = level;
   // murais com as palavras da música da fase
   const murals = !customSeed && lv.musica && lv.musica.murais ? makeMurals(lv.musica.murais, lv.seed, ANISO) : undefined;
   level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : {
@@ -196,13 +209,17 @@ function loadFase(i) {
     seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th, palette: lv.paleta, metal: lv.metal, rise: lv.subida, float: lv.flutuante,
     gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: phaseSet,
   });
+  if (oldLevel) { compileScene(); oldLevel.dispose(); }
   level.par = lv.tempoAlvo || Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
   level.lettersOff = online.active;
   level.onFlash = () => { flashT = 1; setTimeout(() => { if (state !== 'loading') audio.thunderSfx(); }, 350 + Math.random() * 500); };
   applyTheme(th);
   baseExposure = th.exposure; dawnK = -1;
   if (weather) weather.set(lv.clima);
-  if (player) player.gScale = lv.gravidade || 1;
+  if (player) { player.gScale = lv.gravidade || 1; player.sMul = customSeed ? 1 : lv.velocidade || 1; }
+  // neblina da música (mais fechada)
+  if (!customSeed && lv.neblina) { scene.fog.near *= lv.neblina; scene.fog.far *= lv.neblina; }
+  beatN = -1; apagaoT = 0;
   $('cpTotal').textContent = level.checkpoints.length;
   $('seedTotal').textContent = level.seeds.length;
   best = loadBest(lv.rankId);
@@ -246,7 +263,7 @@ function drawFasePicker(pending = false) {
   $('fasePick').classList.toggle('lockedbonus', locked);
   $('btnPlay').disabled = locked;
   $('fasePick').classList.toggle('done', lv.letras.length > 0 && got === lv.letras.length);
-  $('tagLine').textContent = lv.story ? `A HISTÓRIA · ${THEMES[lv.theme].name.toUpperCase()}` : lv.bonus ? 'FASE BÔNUS · ALTO DOURADO' : `DESAFIO · ${THEMES[lv.theme].name.toUpperCase()}`;
+  $('tagLine').textContent = (lv.story ? 'A HISTÓRIA' : lv.bonus ? 'FASE BÔNUS' : 'DESAFIO') + ' · ' + (lv.dica || THEMES[lv.theme].name).toUpperCase();
   $('fasePick').classList.toggle('busy', pending);
   $('fasePick').classList.toggle('locked', online.active && !online.isHost);
   $('bestLine').textContent = '';
@@ -311,12 +328,14 @@ async function boot() {
   }
   player = new Player(gltf, scene);
   player.emote = 'vibe';
-  player.gScale = LEVELS[faseIdx].gravidade || 1;
+  player.gScale = LEVELS[faseIdx].gravidade || 1; player.sMul = customSeed ? 1 : LEVELS[faseIdx].velocidade || 1;
   buildCharThumbs();
   drawCharPicker();
   resetRun();
+  setLoading(0.97, 'Afinando o sound system…');
+  // compila os shaders em paralelo com a tela de carregamento ainda visível (sem travar a página)
+  try { await compileScene(true); } catch { compileScene(); }
   setLoading(1, 'Pronto!');
-  renderer.compile(scene, camera);
   $('loading').classList.add('hide');
   state = 'title';
   drawFasePicker();
@@ -438,7 +457,7 @@ function swapPlayer(gltf) {
   old.mixer.uncacheRoot(old.model);
   scene.remove(old.root);
   player = new Player(gltf, scene);
-  player.gScale = LEVELS[faseIdx].gravidade || 1;
+  player.gScale = LEVELS[faseIdx].gravidade || 1; player.sMul = customSeed ? 1 : LEVELS[faseIdx].velocidade || 1;
   player.reset(old.pos, old.yaw);
   player.emote = old.emote;
   renderer.compile(scene, camera);
@@ -513,10 +532,14 @@ function beginPlay() {
   cam.yaw = player.yaw; cam.pitch = 0.26;
   player.emote = null;
   state = 'play';
+  newTicket();
   if (lv.dica) setTimeout(() => { if (state === 'play') toast(`<b>${lv.dica}</b>`, 3); }, 3400);
   toast(!online.active && lv.letras.some((k) => !phaseSet.has(k)) ? 'Chegue ao <b>PORTAL</b> · pegue as letras <b>CRYPTORASTAS</b>' : 'Chegue ao <b>PORTAL</b> no fim dos telhados', 3.2);
   if (!isTouch && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } }
 }
+
+// ranking: ticket do servidor quando a corrida começa de verdade (o tempo é conferido com o relógio dele)
+function newTicket() { if (rankedLevel && !onlineRace) Rank.startTicket(LEVELS[faseIdx].rankId); }
 
 function setPause(p) {
   if (p && state === 'play') { state = 'pause'; $('pause').classList.add('show'); audio.pause(true); if (document.exitPointerLock) document.exitPointerLock(); }
@@ -694,6 +717,13 @@ function play(dt) {
   runTime = onlineRace ? Math.max(0, (online.serverNow() - raceStartAt) / 1000) : runTime + dt;
   level.update(dt, gameTime);
   player.ext.copy(level.windAt(player.pos, gameTime));
+  // vento da música: rajadas que vão e voltam, girando devagar
+  const lvw = LEVELS[faseIdx].vento;
+  if (lvw && !customSeed) {
+    const k = lvw * (0.45 + 0.55 * Math.max(0, Math.sin(gameTime * 0.8) * Math.sin(gameTime * 0.31 + 1)));
+    const a = gameTime * 0.07 + faseIdx;
+    player.ext.x += Math.cos(a) * k; player.ext.z += Math.sin(a) * k;
+  }
   player.update(dt, inp, cam.yaw, level.boxes);
   handleEvents();
   if (player.ground && level.stepOn(player.ground)) audio.tileBreak();
@@ -891,7 +921,7 @@ $('chPrev').addEventListener('click', () => selectChar(charIdx - 1));
 $('chNext').addEventListener('click', () => selectChar(charIdx + 1));
 $('btnChar').addEventListener('click', backToTitle);
 $('btnResume').addEventListener('click', () => setPause(false));
-$('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
+$('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; newTicket(); if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
 $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
 $('btnNext').addEventListener('click', () => { if (storyQ) return; audio.click(); loadFase(Math.min(LEVELS.length - 1, faseIdx + 1)); state = 'title'; startGame(); });
 $('faPrev').addEventListener('click', () => selectFase(faseIdx - 1));
@@ -988,8 +1018,29 @@ function updateSkyFx(dt) {
   }
   flashT = Math.max(0, flashT - dt * 2.2);
   const f = level.flash || 0;
-  renderer.toneMappingExposure = baseExposure * (1 + Math.max(f, flashT) * 1.4);
+  // efeitos da música: pulso de luz e tremor na batida (bpm da faixa), apagões
+  let mul = 1;
+  const playing = state === 'play' || state === 'countdown';
+  if (!customSeed && lv.musica && lv.musica.bpm && (lv.pulso || lv.tremor)) {
+    const t = audio.songTime() ?? worldTime;
+    const beat = t * lv.musica.bpm / 60;
+    const env = Math.exp(-(beat % 1) * 7);
+    if (lv.pulso && !REDUCED_MOTION) mul *= 1 + lv.pulso * 0.35 * env;
+    const bn = Math.floor(beat);
+    if (lv.tremor && !REDUCED_MOTION && playing && bn !== beatN && bn % 2 === 0) cam.shake = Math.max(cam.shake, lv.tremor);
+    beatN = bn;
+  }
+  if (!customSeed && lv.apagao && playing) {
+    apagaoT += dt;
+    // escurece e volta suave (sem piscar: flashes acima de 3/s são risco de crise fotossensível)
+    const d = (apagaoT % (lv.apagao + 1.6)) - lv.apagao;
+    if (d > 0) mul *= 1 - 0.75 * Math.max(0, Math.min(1, d / 0.35, (1.6 - d) / 0.45));
+  }
+  renderer.toneMappingExposure = baseExposure * mul * (1 + Math.max(f, flashT) * 1.4);
 }
+let beatN = -1, apagaoT = 0;
+// acessibilidade: com "reduzir movimento" no sistema, sem tremor nem pulso de luz na batida
+const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const faseIndexOf = (n) => Math.max(0, LEVELS.findIndex((l) => l.n === n));
 
 // ---------- modo online ----------

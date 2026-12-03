@@ -180,6 +180,16 @@ export function makeTextures(aniso = 4) {
 // ---------- Murais ----------
 // 5 murais (listras, raios de sol, folhas) com as palavras da fase — cada fase pinta os seus
 // (palavras da música da fase, js/levels/musicas.js). O texto encolhe para caber.
+// sujeira/desgaste dos murais: 5.000 pontinhos desenhados uma vez (antes: 25 mil fillRect por troca de fase)
+let grime = null;
+function muralGrime() {
+  if (grime) return grime;
+  grime = cv(512, 256);
+  const g = grime.getContext('2d'), r = mulberry(4242);
+  for (let i = 0; i < 5000; i++) { g.fillStyle = `rgba(0,0,0,${r() * 0.12})`; g.fillRect(r() * 512, r() * 256, 2, 2); }
+  return grime;
+}
+
 export function makeMurals(words, seed = 1337, aniso = 4) {
   const r = mulberry(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -220,7 +230,7 @@ export function makeMurals(words, seed = 1337, aniso = 4) {
     mg.fillStyle = '#fff8ea'; mg.fillText(w, 256, 120);
     mg.fillStyle = 'rgba(255,248,234,0.9)';
     for (let k = 0; k < 9; k++) { const x = 90 + r() * 330; mg.fillRect(x, 150, 4, 10 + r() * 40); }
-    for (let i = 0; i < 5000; i++) { mg.fillStyle = `rgba(0,0,0,${r() * 0.12})`; mg.fillRect(r() * 512, r() * 256, 2, 2); }
+    mg.drawImage(muralGrime(), 0, 0); // desgaste (ruído gerado uma vez só e reaproveitado)
     const t = new THREE.CanvasTexture(mc);
     t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;

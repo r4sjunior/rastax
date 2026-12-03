@@ -6,3 +6,8 @@ JOGAR.bat
 Personagens/*/voxedit/
 Personagens/*/*.vox
 Personagens/*/*_todas_animacoes.glb
+# fora do jogo web (não sobe para a Vercel): projeto Roblox, sobras do ME003 e scripts locais
+roblox/
+ME003/
+Personagens/*/*.blend
+*.bat
