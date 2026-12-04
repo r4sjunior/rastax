@@ -1134,6 +1134,7 @@ export function buildLevel(scene, T, def = 7) {
 
   // ---------- atualização por frame ----------
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), tmp = new THREE.Vector3();
+  let flagTick = 0;
   function update(dt, t) {
     for (const mv of movers) placeMover(mv, t, false);
     for (let i = 0; i < seeds.length; i++) {
@@ -1150,7 +1151,14 @@ export function buildLevel(scene, T, def = 7) {
       seedMesh.setMatrixAt(i, m4);
     }
     seedMesh.instanceMatrix.needsUpdate = true;
-    for (const cp of flags) {
+    // bandeiras: cada uma ondula em quadros alternados (metade do custo; recalcular as normais pesava no celular)
+    flagTick++;
+    for (let fi = 0; fi < flags.length; fi++) {
+      const cp = flags[fi];
+      const targetY = cp.active ? 3.4 : 1.2;
+      cp.raise += (targetY - cp.raise) * Math.min(1, dt * 3);
+      cp.flag.position.y = cp.pos.y + cp.raise;
+      if ((fi + flagTick) % 2) continue;
       const pa = cp.flag.geometry.attributes.position;
       const amp = cp.active ? 0.16 : 0.07;
       for (let i = 0; i < pa.count; i++) {
@@ -1159,9 +1167,6 @@ export function buildLevel(scene, T, def = 7) {
       }
       pa.needsUpdate = true;
       cp.flag.geometry.computeVertexNormals();
-      const targetY = cp.active ? 3.4 : 1.2;
-      cp.raise += (targetY - cp.raise) * Math.min(1, dt * 3);
-      cp.flag.position.y = cp.pos.y + cp.raise;
     }
     for (const pd of pads) {
       pd.t = Math.max(0, pd.t - dt * 3);

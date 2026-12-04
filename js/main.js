@@ -35,7 +35,7 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap; // o perfil de qualidade troca (js/quality.js)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 
@@ -837,7 +837,7 @@ renderer.setAnimationLoop(() => {
   updateCamera(dt);
   updateSkyFx(dt);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
-  if (!glLost) { if (Q.p.post) composer.render(); else renderer.render(scene, camera); }
+  if (!glLost) { Q.beforeRender(); if (Q.p.post) composer.render(); else renderer.render(scene, camera); }
 });
 
 // ---------- robustez: GPU perdida e aba em segundo plano ----------

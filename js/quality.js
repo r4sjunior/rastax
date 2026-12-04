@@ -1,13 +1,19 @@
-// Perfis de qualidade gráfica (Baixo / Médio / Alto / Ultra) + modo Auto.
-// Auto = Médio no celular e Alto no computador (o mesmo de antes) e ainda ajusta a resolução
-// sozinho quando o FPS cai; se mesmo na resolução mínima continuar pesado, desce um perfil.
+import * as THREE from 'three';
+// Perfis de qualidade gráfica (Baixo / Leve / Médio / Alto / Ultra) + modo Auto.
+// Auto = Leve no celular e Alto no computador, e ainda ajusta a resolução sozinho quando o FPS cai;
+// se mesmo na resolução mínima continuar pesado, desce um perfil.
+// Leve (celular): sem bloom e sem pós-processamento (desenha direto na tela, sem render target
+// half-float), sombra PCF simples atualizada a cada 2 quadros. No celular o bloom + pós + sombra
+// suave custavam ~35% da GPU e ~35% da CPU de cada quadro.
+// soft = sombra PCFSoft (mais amostras); shadowEvery = atualiza o mapa de sombra a cada N quadros
 export const PROFILES = {
-  baixo: { label: 'BAIXO', maxPR: 1, shadows: false, shadowSize: 512, bloom: false, post: false, msaa: 0, particles: 0.35 },
-  medio: { label: 'MÉDIO', maxPR: 1.25, shadows: true, shadowSize: 1024, bloom: true, post: true, msaa: 0, particles: 0.6 },
-  alto: { label: 'ALTO', maxPR: 1.5, shadows: true, shadowSize: 2048, bloom: true, post: true, msaa: 4, particles: 1 },
-  ultra: { label: 'ULTRA', maxPR: 2, shadows: true, shadowSize: 4096, bloom: true, post: true, msaa: 4, particles: 1 },
+  baixo: { label: 'BAIXO', maxPR: 1, shadows: false, shadowSize: 512, soft: false, shadowEvery: 1, bloom: false, post: false, msaa: 0, particles: 0.35 },
+  leve: { label: 'LEVE', maxPR: 1.1, shadows: true, shadowSize: 1024, soft: false, shadowEvery: 2, bloom: false, post: false, msaa: 0, particles: 0.5 },
+  medio: { label: 'MÉDIO', maxPR: 1.25, shadows: true, shadowSize: 1024, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 0, particles: 0.6 },
+  alto: { label: 'ALTO', maxPR: 1.5, shadows: true, shadowSize: 2048, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 4, particles: 1 },
+  ultra: { label: 'ULTRA', maxPR: 2, shadows: true, shadowSize: 4096, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 4, particles: 1 },
 };
-const ORDER = ['baixo', 'medio', 'alto', 'ultra'];
+const ORDER = ['baixo', 'leve', 'medio', 'alto', 'ultra'];
 export const CHOICES = ['auto', ...ORDER];
 const KEY = 'rastax.qualidade';
 const MIN_SCALE = 0.6;
@@ -19,13 +25,14 @@ export class Quality {
     let saved = null;
     try { saved = localStorage.getItem(KEY); } catch { /* sem storage */ }
     this.choice = CHOICES.includes(saved) ? saved : 'auto';
-    this.autoBase = this.isTouch ? 'medio' : 'alto';
+    this.autoBase = this.isTouch ? 'leve' : 'alto';
     this.autoTier = this.autoBase;   // no Auto pode descer um perfil se ficar pesado
     this.scale = 1;                  // resolução dinâmica (só no Auto)
     this.ft = 1 / 60;                // frame time médio (s)
     this.slowT = 0; this.fastT = 0; this.minT = 0; this.cool = 0; this.ceilT = 0;
     this.extra = [];                 // quem mais quer saber da densidade de partículas
     this.applied = null;
+    this.frame = 0;
     this.apply(true);
   }
 
@@ -50,12 +57,15 @@ export class Quality {
 
   apply(first = false) {
     const p = this.p, r = this.renderer, prev = this.applied;
-    // sombra: ligar/desligar muda os shaders, então os materiais são recompilados
-    if (!prev || prev.shadows !== p.shadows) {
+    // sombra: ligar/desligar ou trocar o tipo muda os shaders, então os materiais são recompilados
+    if (!prev || prev.shadows !== p.shadows || prev.soft !== p.soft) {
       r.shadowMap.enabled = p.shadows;
+      r.shadowMap.type = p.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
       this.sun.castShadow = p.shadows;
       if (!first) this.scene.traverse((o) => { const m = o.material; if (m) (Array.isArray(m) ? m : [m]).forEach((x) => { x.needsUpdate = true; }); });
     }
+    r.shadowMap.autoUpdate = p.shadowEvery <= 1;
+    r.shadowMap.needsUpdate = true;
     if (!prev || prev.shadowSize !== p.shadowSize) {
       this.sun.shadow.mapSize.set(p.shadowSize, p.shadowSize);
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
@@ -78,6 +88,13 @@ export class Quality {
     this.composer.setSize(innerWidth, innerHeight);
   }
 
+  // antes de desenhar: no perfil com shadowEvery > 1 o mapa de sombra só é refeito a cada N quadros
+  // (a matriz da sombra fica junto com o mapa antigo, então a sombra continua no lugar certo)
+  beforeRender() {
+    const n = this.p.shadowEvery;
+    if (n > 1 && ++this.frame % n === 0) this.renderer.shadowMap.needsUpdate = true;
+  }
+
   // chamado a cada frame com o dt real (sem o limite do jogo)
   tick(dt) {
     if (dt <= 0 || dt > 0.5) return;            // aba voltando do segundo plano: ignora
@@ -87,8 +104,10 @@ export class Quality {
     const slow = this.ft > 1 / 45, fast = this.ft < 1 / 57;
     this.slowT = slow ? this.slowT + dt : 0;
     this.fastT = fast ? this.fastT + dt : 0;
-    if (this.slowT > 2 && this.scale > MIN_SCALE) {
-      this.scale = Math.max(MIN_SCALE, +(this.scale - 0.1).toFixed(2));
+    // no celular reage mais rápido (passos maiores): engasgo lá é o que mais incomoda
+    const step = this.isTouch ? 0.15 : 0.1;
+    if (this.slowT > (this.isTouch ? 1.2 : 2) && this.scale > MIN_SCALE) {
+      this.scale = Math.max(MIN_SCALE, +(this.scale - step).toFixed(2));
       this.slowT = 0; this.cool = 1.5; this.ceilT = 30; // depois de baixar, espera 30 s antes de tentar subir
       this.resize();
     } else if (this.fastT > 5 && this.scale < 1 && (this.ceilT || 0) <= 0) {
@@ -99,7 +118,7 @@ export class Quality {
     if (this.ceilT > 0) this.ceilT -= dt;
     // na resolução mínima e ainda pesado: desce um perfil (não sobe sozinho, para não ficar oscilando)
     this.minT = this.scale <= MIN_SCALE && slow ? this.minT + dt : 0;
-    if (this.minT > 6) {
+    if (this.minT > (this.isTouch ? 3 : 6)) {
       const i = ORDER.indexOf(this.autoTier);
       if (i > 0) { this.autoTier = ORDER[i - 1]; this.scale = 0.85; this.minT = 0; this.cool = 3; this.apply(); }
     }
