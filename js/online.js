@@ -119,7 +119,8 @@ export class Online {
   }
   pollInterval() {
     if (!this.room) return 1500;
-    if (this.relay && this.room.status === 'race') return 250;
+    // pelo servidor cada poll já leva ~200 ms: esperar pouco entre eles dá ~3–4 posições/s em vez de ~2
+    if (this.relay && this.room.status === 'race') return 90;
     if ([...this.peers.values()].some((p) => !p.open)) return 700; // ainda conectando
     return this.room.status === 'race' ? 2500 : 1200;
   }

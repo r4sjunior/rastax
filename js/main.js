@@ -1127,7 +1127,15 @@ online.onState = (id, st, viaRelay) => {
   const t = Number.isFinite(st.at) ? st.at : online.serverNow();
   const lastS = r.snaps[r.snaps.length - 1];
   if (lastS && t <= lastS.t) return;
-  r.delay = viaRelay ? 600 : 140;
+  // atraso de exibição adaptativo: quanto a amostra demorou para chegar + o intervalo entre amostras.
+  // P2P fica ~100–150 ms; pelo servidor (~2–4 amostras/s, ~600 ms de idade) passa de 1 s — sem isso o
+  // remoto ficava sem dado novo e andava aos saltos. Sobe rápido quando a rede piora, desce devagar.
+  const lag = online.serverNow() - t;
+  const gap = lastS ? Math.min(t - lastS.t, 1000) : (viaRelay ? 450 : 67);
+  r.lag = r.lag == null ? lag : lag > r.lag ? r.lag * 0.5 + lag * 0.5 : r.lag * 0.95 + lag * 0.05;
+  r.gap = r.gap == null ? gap : r.gap * 0.8 + gap * 0.2;
+  r.delayGoal = clamp(r.lag + r.gap * 1.15 + 30, 100, 1600);
+  if (r.snaps.length < 3) r.delay = r.delayGoal;
   r.snaps.push({ ...st, t });
   if (r.snaps.length > 40) r.snaps.splice(0, r.snaps.length - 40);
   r.cp = st.cp;
@@ -1281,6 +1289,8 @@ function updateRemotes(dt) {
   for (const r of remotes.values()) {
     const pl = r.player, sn = r.snaps;
     if (!sn.length || !pl.root.visible) continue;
+    // muda o atraso aos poucos (um degrau direto faria o remoto voltar ou pular no tempo)
+    if (r.delayGoal != null) r.delay += (r.delayGoal - r.delay) * Math.min(1, dt * 0.8);
     const rt = now - r.delay;
     let a = sn[0], b = sn[sn.length - 1];
     for (let i = sn.length - 1; i > 0; i--) if (sn[i - 1].t <= rt) { a = sn[i - 1]; b = sn[i]; break; }
@@ -1288,8 +1298,11 @@ function updateRemotes(dt) {
     // (não na escalada, que tem trajetória própria)
     const ext = rt > b.t && sn.length > 1 && b.s !== 'c' ? 0.15 * 1000 : 0;
     if (ext) a = sn[sn.length - 2];
-    const k = b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1 + ext / (b.t - a.t)) : 1;
     ra.fromArray(a.p); rb.fromArray(b.p);
+    // renasceu / teleporte entre duas amostras: aparece direto no lugar novo em vez de voar até lá
+    const warp = ra.distanceToSquared(rb) > 100; // >10 m: pelo relay as amostras chegam a ~250 ms, queda rápida dá até ~6 m
+    const k = warp ? (rt >= b.t ? 1 : 0)
+      : b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1 + ext / (b.t - a.t)) : 1;
     pl.pos.lerpVectors(ra, rb, k);
     pl.root.position.copy(pl.pos);
     pl.yaw = a.y + angDiff(a.y, b.y) * k;
