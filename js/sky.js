@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Céu de fim de tarde com sol, halo e nuvens procedurais (saída em linear/HDR).
+// Céu de fim de tarde com sol, halo e nuvens procedurais (cor linear/HDR; converte sozinho quando não há pós-processamento).
 export function createSky(radius, sunDir) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -50,6 +50,10 @@ export function createSky(radius, sunDir) {
           col += lin(cloudB) * hi * .8 * disc;
         }
         gl_FragColor = vec4(col, 1.);
+        // sem pós-processamento (perfis Leve/Baixo) o tone mapping e o sRGB saem daqui;
+        // desenhando no render target do composer o three desliga os dois e o OutputPass cuida
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), mat);

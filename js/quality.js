@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 // Perfis de qualidade gráfica (Baixo / Leve / Médio / Alto / Ultra) + modo Auto.
-// Auto = Leve no celular e Alto no computador, e ainda ajusta a resolução sozinho quando o FPS cai;
+// Auto = Médio no celular e Alto no computador, e ainda ajusta a resolução sozinho quando o FPS cai;
 // se mesmo na resolução mínima continuar pesado, desce um perfil.
 // Leve (celular): sem bloom e sem pós-processamento (desenha direto na tela, sem render target
 // half-float), sombra PCF simples atualizada a cada 2 quadros. No celular o bloom + pós + sombra
@@ -25,7 +25,7 @@ export class Quality {
     let saved = null;
     try { saved = localStorage.getItem(KEY); } catch { /* sem storage */ }
     this.choice = CHOICES.includes(saved) ? saved : 'auto';
-    this.autoBase = this.isTouch ? 'leve' : 'alto';
+    this.autoBase = this.isTouch ? 'medio' : 'alto'; // celular desce para o Leve sozinho se pesar
     this.autoTier = this.autoBase;   // no Auto pode descer um perfil se ficar pesado
     this.scale = 1;                  // resolução dinâmica (só no Auto)
     this.ft = 1 / 60;                // frame time médio (s)
