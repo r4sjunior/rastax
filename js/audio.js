@@ -616,6 +616,8 @@ export class GameAudio {
   }
   jump() { this.tone('triangle', 260, 620, 0.13, 0.22); this.burst(1800, 'bandpass', 0.12, 0.12); }
   vault() { this.burst(900, 'bandpass', 0.18, 0.15); }
+  // deslizar: chiado de tecido no telhado, descendo
+  slide() { if (!this.ctx) return; const c = this.ctx, t = c.currentTime, n = this.noiseSrc(t, 0.5), f = c.createBiquadFilter(), g = c.createGain(); f.type = 'bandpass'; f.Q.value = 1.2; f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.45); this.env(g, t, 0.01, 0.2, 0.45); n.connect(f); f.connect(g); g.connect(this.sfx); }
   land(p) { this.burst(380, 'lowpass', 0.14 + p * 0.1, 0.25 + p * 0.4); this.tone('sine', 110, 45, 0.16, 0.2 + p * 0.4); }
   footstep() { if (!this.ctx) return; this.burst(600 + Math.random() * 500, 'lowpass', 0.05, 0.09); }
   climb() { if (!this.ctx) return; const c = this.ctx, t = c.currentTime; const n = this.noiseSrc(t, 0.5); const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(1400, t + 0.45); const g = c.createGain(); this.env(g, t, 0.05, 0.16, 0.45); n.connect(f); f.connect(g); g.connect(this.sfx); }

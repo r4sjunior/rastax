@@ -32,7 +32,12 @@ Medições feitas no próprio jogo (Playwright + Chromium com GPU, servidor loca
 4. Posições dos adversários eram carimbadas na hora em que **chegavam**: oscilação da rede virava tranco. Pelo relay a
    mesma amostra chegava repetida. Agora cada amostra leva a hora do servidor em que foi **enviada** (`at`), repetidas são
    descartadas e um pacote atrasado é coberto por até 150 ms de extrapolação.
-5. Se a conexão direta cai no meio da corrida, o jogo passa para o relay (ok), mas **não tenta reabrir a P2P** — próximo passo.
+5. **Conexão direta que cai no meio da corrida agora reabre sozinha**: o relay assume na hora (antes esperava o poll lento
+   agendado, até 2,5 s sem posição) e quem fez a oferta tenta de novo em 0,8 / 2,5 / 5 / 10 s. Medido: P2P de volta em ~1,5–1,9 s.
+5b. Atraso de exibição **adaptativo** (idade + intervalo das amostras): P2P ~150 ms, relay ~1 s. Antes o relay usava 600 ms
+   fixos para amostras que chegavam com ~620 ms → remoto parado e aos saltos. Relay também passou a ~3 posições/s (era ~2).
+   Quando falta dado (largada, troca P2P ↔ relay) o remoto segue do ponto mostrado na velocidade real, sem pular; renascer
+   (teleporte) aparece direto no lugar novo em vez de "voar" até lá. Medido no site: 0 trancos pelo relay, 0 na P2P.
 6. O aviso de chegada pelo data channel é não confiável (`maxRetransmits: 0`); o servidor também registra, então não se perde
    o resultado, só o aviso instantâneo.
 
@@ -41,7 +46,11 @@ Medições feitas no próprio jogo (Playwright + Chromium com GPU, servidor loca
    para longe dela (uma vez por parede até pisar no chão). Dica aparece na primeira vez.
 8. Já existiam e estão bons: coyote time, buffer de pulo, pulo variável, subida de degrau, mantle/escalada, plataformas móveis,
    pads, vento, telha escorregadia.
-9. Próximo passo: **slide** (os 8 modelos já têm o clipe `slide`), precisa de botão no celular e regra de colisão baixa.
+9. **Novo: deslizar** — C no teclado, B/bolinha no controle, botão DESLIZA no celular. Só no chão e embalado (>3,5 m/s):
+   +15% de velocidade (teto 8% acima do sprint), corpo cai para 0,95 m por 0,75 s, perde velocidade aos poucos e corrige pouco
+   a direção. Pular sai do deslize; embaixo de algo baixo ele segue se arrastando até caber em pé. Intervalo de 0,35 s entre
+   deslizes (emendar não fica mais rápido que o sprint). Aparece para os outros no online. Ctrl foi evitado de propósito
+   (Ctrl+W com o W segurado fecharia a aba). As fases atuais não têm obstáculo baixo — dá para criar um (ver próximos passos).
 
 ### Experiência / interface
 10. Bios dos personagens eram texto provisório (“Bio de uma linha do personagem N.”) visível na seleção → escondidas até os
@@ -54,7 +63,7 @@ Medições feitas no próprio jogo (Playwright + Chromium com GPU, servidor loca
     LEVE sozinho se pesar; o LEVE agora tem as cores certas.
 
 ## Próximas melhorias (prioridade)
-1. Reabrir a conexão P2P quando cair no meio da corrida.
-2. Slide (botão no celular, tecla C / Ctrl, botão B do controle).
-3. Bios reais dos 8 rastas (texto do dono do projeto).
-4. Teste real em iPhone (Safari) e Android de entrada: toque, notch, aquecimento.
+1. Obstáculo baixo (passar deslizando) nas fases — só em fases novas ou com RNG separado, para não mudar o traçado
+   (e o ranking) das fases que já existem.
+2. Bios reais dos 8 rastas (texto do dono do projeto).
+3. Teste real em iPhone (Safari) e Android de entrada: toque, notch, aquecimento.

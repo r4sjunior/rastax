@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const PHYS = {
   HEIGHT: 1.8, R: 0.34, G: 26, JUMP: 8.7, RUN: 6.6, SPRINT: 9.8, BOUNCE: 16.2, STEP: 0.45, WALLKICK: 7.2,
+  SLIDE_H: 0.95, SLIDE_T: 0.75, SLIDE_MIN: 2.6, // deslizar: altura do corpo, duração e velocidade mínima
 };
 const { R, G } = PHYS;
 const H = PHYS.HEIGHT;
@@ -65,6 +66,10 @@ export class Player {
     this.runPhase = 0;
     this.wall = null;      // parede encostada no ar: { b, nx, nz, t } (t = janela para o salto na parede)
     this.lastWallB = null; // última parede usada (não vale repetir a mesma sem pisar no chão)
+    this.h = H;            // altura do corpo (menor deslizando)
+    this.slide = null;     // { t } enquanto desliza
+    this.slideBuf = 0;     // apertou deslizar pouco antes de pousar
+    this.slideCd = 0;      // intervalo entre deslizes (não dá para emendar e correr mais que o sprint)
   }
 
   // ---------- animações ----------
@@ -131,6 +136,7 @@ export class Player {
       climb: climbClip,
       vibe: inPlace(get('vibe', 'idle'), 'vibe'),
       victory: inPlace(get('victory', 'cheer', 'idle'), 'victory'),
+      slide: inPlace(get('slide', 'land'), 'slide'),
     };
     this.dur = {};
     this.actions = {};
@@ -164,15 +170,16 @@ export class Player {
     this.lastGroundY = p.y;
     this.airTime = 0;
     this.wall = null; this.lastWallB = null;
+    this.slide = null; this.h = H; this.slideBuf = 0; this.slideCd = 0;
     this.root.position.copy(p);
   }
 
   // ---------- colisão AABB ----------
-  overlaps(b, x, y, z) {
-    return x + R > b.min.x && x - R < b.max.x && z + R > b.min.z && z - R < b.max.z && y + H > b.min.y + 1e-4 && y < b.max.y - 1e-4;
+  overlaps(b, x, y, z, h = this.h) {
+    return x + R > b.min.x && x - R < b.max.x && z + R > b.min.z && z - R < b.max.z && y + h > b.min.y + 1e-4 && y < b.max.y - 1e-4;
   }
-  free(x, y, z, boxes) {
-    for (const b of boxes) if (this.overlaps(b, x, y, z)) return false;
+  free(x, y, z, boxes, h = this.h) {
+    for (const b of boxes) if (this.overlaps(b, x, y, z, h)) return false;
     return true;
   }
   moveAxis(ax, amt, boxes, hits, grounded) {
@@ -182,7 +189,7 @@ export class Player {
       if (!this.overlaps(b, p.x, p.y, p.z)) continue;
       if (ax === 1) {
         if (amt < 0) { p.y = b.max.y; this.vel.y = 0; this.ground = b; }
-        else { p.y = b.min.y - H - 1e-3; if (this.vel.y > 0) this.vel.y = 0; }
+        else { p.y = b.min.y - this.h - 1e-3; if (this.vel.y > 0) this.vel.y = 0; }
         continue;
       }
       const step = b.max.y - p.y;
@@ -213,6 +220,7 @@ export class Player {
   // ---------- atualização ----------
   update(dt, inp, camYaw, boxes) {
     this.time += dt;
+    this.boxes = boxes;
     if (this.state === 'climb') { this.updateClimb(dt); this.hs = 0; this.root.position.copy(this.pos); return; }
 
     // carregado por plataforma móvel
@@ -227,12 +235,37 @@ export class Player {
     const top = (sprint ? PHYS.SPRINT : PHYS.RUN) * this.sMul;
     const wasGround = !!this.lastGround;
 
-    // telhado molhado/calha: quase sem atrito
-    const acc = wasGround ? (this.lastGround.slip ? 6 : 48) : 15;
-    let dvx = mx * top - this.vel.x, dvz = mz * top - this.vel.z;
-    const dl = Math.hypot(dvx, dvz), md = acc * dt;
-    if (dl > md) { dvx *= md / dl; dvz *= md / dl; }
-    this.vel.x += dvx; this.vel.z += dvz;
+    // deslizar: só no chão e embalado; apertar um pouco antes de pousar também vale
+    if (this.slideCd > 0) this.slideCd -= dt;
+    this.slideBuf = inp.slidePressed ? 0.15 : this.slideBuf - dt;
+    const hs0 = Math.hypot(this.vel.x, this.vel.z);
+    if (this.slideBuf > 0 && wasGround && !this.slide && this.slideCd <= 0 && hs0 > 3.5) {
+      const sp = Math.min(Math.max(hs0, PHYS.RUN * this.sMul) * 1.15, PHYS.SPRINT * this.sMul * 1.08);
+      this.vel.x *= sp / hs0; this.vel.z *= sp / hs0;
+      this.slide = { t: 0 }; this.h = PHYS.SLIDE_H; this.slideBuf = 0;
+      this.ev.push({ type: 'slide' });
+    }
+
+    if (this.slide) {
+      // sem tração: perde velocidade aos poucos e só dá para corrigir um pouco a direção
+      this.slide.t += dt;
+      const fr = wasGround && this.lastGround.slip ? 1.2 : 4.2;
+      let sp = Math.max(Math.hypot(this.vel.x, this.vel.z) - fr * dt, 0);
+      let dir = Math.atan2(this.vel.x, this.vel.z);
+      if (mag > 0.2) dir += clamp(angDiff(dir, Math.atan2(mx, mz)), -1.6 * dt, 1.6 * dt);
+      // preso embaixo de algo: continua se arrastando para a frente até poder levantar
+      if (this.slide.stuck) sp = Math.max(sp, PHYS.SLIDE_MIN);
+      this.vel.x = Math.sin(dir) * sp; this.vel.z = Math.cos(dir) * sp;
+      // pular sai do deslize (se couber em pé)
+      if (inp.jumpPressed) { if (!this.standUp()) inp = { ...inp, jumpPressed: false }; }
+    } else {
+      // telhado molhado/calha: quase sem atrito
+      const acc = wasGround ? (this.lastGround.slip ? 6 : 48) : 15;
+      let dvx = mx * top - this.vel.x, dvz = mz * top - this.vel.z;
+      const dl = Math.hypot(dvx, dvz), md = acc * dt;
+      if (dl > md) { dvx *= md / dl; dvz *= md / dl; }
+      this.vel.x += dvx; this.vel.z += dvz;
+    }
 
     // pulo com coyote time e buffer
     this.coyote = wasGround ? 0.12 : this.coyote - dt;
@@ -294,8 +327,14 @@ export class Player {
       this.lastVy = this.vel.y;
     }
 
+    // fim do deslize: acabou o tempo, perdeu embalo ou saiu do chão — levanta se couber, senão segue abaixado
+    if (this.slide) {
+      const sl = this.slide;
+      if ((sl.t >= PHYS.SLIDE_T || this.hs0Now() < PHYS.SLIDE_MIN || !this.ground) && !this.standUp()) sl.stuck = true;
+    }
+
     // parkour: degrau alto, subida de borda e escalada
-    if (mag > 0.3) {
+    if (mag > 0.3 && !this.slide) {
       for (const ht of hits) {
         if (ht.b.type !== 'solid') continue;
         const facing = -(ht.nx * mx + ht.nz * mz) / mag;
@@ -349,6 +388,16 @@ export class Player {
     } else this.turn = 0;
 
     this.root.position.copy(this.pos);
+  }
+
+  hs0Now() { return Math.hypot(this.vel.x, this.vel.z); }
+  // levanta do deslize se houver espaço em pé
+  standUp() {
+    if (!this.slide) return true;
+    if (!this.free(this.pos.x, this.pos.y, this.pos.z, this.boxes || [], H)) return false;
+    this.slide = null; this.h = H; this.slideCd = 0.35;
+    this.ev.push({ type: 'slideEnd' });
+    return true;
   }
 
   startClimb(ht, boxes, kind = 'climb') {
@@ -438,6 +487,7 @@ export class Player {
       if (target === 'climb' && this.climbLoop && this.climb.t / this.climbDur > 0.62) target = 'mantle';
       tw[target] = 1;
     }
+    else if (this.slide) { target = 'slide'; tw.slide = 1; }
     else if (!this.ground && this.airTime > 0.08) {
       const fwd = this.hs > 2.5 ? 'f' : '';
       target = this.vel.y > 2.5 ? fwd + 'rise' : this.vel.y < -3 ? fwd + 'fall' : fwd + 'hover';
@@ -457,7 +507,7 @@ export class Player {
     this.prevTarget = target;
     if (this.landT > 0) this.landT -= dt;
 
-    const rate = this.state === 'climb' ? 18 : target === 'land' ? 14 : 10;
+    const rate = this.state === 'climb' || target === 'slide' ? 18 : target === 'land' ? 14 : 10;
     let sum = 0;
     for (const k in tw) { this.w[k] += (tw[k] - this.w[k]) * Math.min(1, dt * rate); sum += this.w[k]; }
     for (const k in tw) A[k].setEffectiveWeight(sum > 0 ? this.w[k] / sum : 0);

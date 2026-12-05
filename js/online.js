@@ -29,6 +29,7 @@ export class Online {
     this.code = this.pid = this.secret = null;
     this.peers = new Map();       // pid → { pc, dc, open, born, offerer }
     this.firstSeen = new Map();   // pid → quando apareceu na sala
+    this.tries = new Map();       // pid → tentativas seguidas de reabrir a conexão direta
     this.offset = 0;              // relógio do servidor − relógio local (ms)
     this.relay = false;           // manda posição pelo servidor (P2P falhou com alguém)
     this.lastState = null;
@@ -92,7 +93,7 @@ export class Online {
   stop() {
     clearTimeout(this.timer); this.timer = null;
     for (const id of [...this.peers.keys()]) this.dropPeer(id);
-    this.room = null; this.code = this.pid = this.secret = null; this.relay = false; this.firstSeen.clear();
+    this.room = null; this.code = this.pid = this.secret = null; this.relay = false; this.firstSeen.clear(); this.tries.clear();
     this.onRoom(null);
   }
 
@@ -163,7 +164,7 @@ export class Online {
   }
   // relay ligado se alguém da sala está há mais de P2P_TIMEOUT sem conexão direta aberta
   checkRelay() {
-    const now = Date.now();
+    const now = Date.now(), was = this.relay;
     if (!this.room) { this.relay = false; return; }
     this.relay = this.room.players.some((p) => {
       if (p.id === this.pid) return false;
@@ -171,6 +172,8 @@ export class Online {
       const peer = this.peers.get(p.id);
       return !(peer && peer.open) && now - first > P2P_TIMEOUT;
     });
+    // caiu agora no meio da corrida: começa a mandar pelo servidor já, sem esperar o poll lento agendado
+    if (this.relay && !was && this.code && this.room.status === 'race' && !this.busy) this.schedule(0);
   }
 
   // ---------- WebRTC ----------
@@ -178,10 +181,17 @@ export class Online {
     const pc = new RTCPeerConnection({ iceServers: ICE });
     const peer = { pc, dc: null, open: false, born: Date.now(), offerer, oid: '' };
     this.peers.set(id, peer);
+    // caiu depois de aberta (troca de rede, Wi-Fi → 4G, NAT expirou): o relay cobre na hora e quem
+    // oferece tenta reabrir a P2P com espera crescente; o outro lado só responde à nova oferta
+    const lost = () => {
+      if (peer.dead || this.peers.get(id) !== peer) return;
+      peer.open = false; this.checkRelay();
+      if (offerer) this.reconnect(id, peer);
+    };
     const bind = (dc) => {
       peer.dc = dc;
-      dc.onopen = () => { peer.open = true; this.checkRelay(); };
-      dc.onclose = () => { peer.open = false; };
+      dc.onopen = () => { peer.open = true; this.tries.delete(id); this.checkRelay(); };
+      dc.onclose = lost;
       dc.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch { return; }
         if (m.k === 'st') this.onState(id, m.s, false);
@@ -191,15 +201,30 @@ export class Online {
     if (offerer) bind(pc.createDataChannel('rx', { ordered: false, maxRetransmits: 0 }));
     else pc.ondatachannel = (e) => bind(e.channel);
     pc.onconnectionstatechange = () => {
-      if (['failed', 'closed'].includes(pc.connectionState)) { peer.open = false; this.checkRelay(); }
+      const st = pc.connectionState;
+      if (st === 'failed' || st === 'closed') lost();
+      // 'disconnected' às vezes volta sozinho: espera um pouco antes de desistir
+      else if (st === 'disconnected') setTimeout(() => { if (pc.connectionState === 'disconnected') lost(); }, 3000);
     };
     // nova tentativa se não abrir a tempo (só quem oferece refaz)
     if (offerer) peer.retry = setTimeout(() => { if (!peer.open && this.peers.get(id) === peer && this.room) { this.dropPeer(id); this.connect(id); } }, P2P_TIMEOUT * 2);
     return peer;
   }
+  reconnect(id, peer) {
+    if (peer.reconn) return;
+    peer.reconn = true;
+    const n = this.tries.get(id) || 0;
+    this.tries.set(id, n + 1);
+    const wait = [800, 2500, 5000, 10000][Math.min(n, 3)];
+    setTimeout(() => {
+      if (this.peers.get(id) !== peer || !this.room?.players.some((p) => p.id === id)) return;
+      this.dropPeer(id); this.connect(id);
+    }, wait);
+  }
   dropPeer(id) {
     const p = this.peers.get(id);
     if (!p) return;
+    p.dead = true;
     clearTimeout(p.retry);
     try { p.dc && p.dc.close(); } catch { /* ok */ }
     try { p.pc.close(); } catch { /* ok */ }

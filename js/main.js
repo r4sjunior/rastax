@@ -703,6 +703,7 @@ function handleEvents() {
       cam.shake = Math.max(cam.shake, 0.25);
     }
     else if (e.type === 'vault') audio.vault();
+    else if (e.type === 'slide') { audio.slide(); buzz(12); fx.puff(player.pos, 5, 0.5, 1.4); }
     else if (e.type === 'land') {
       const p = clamp((-e.v - 6) / 18, 0, 1);
       if (e.air > 0.25) { audio.land(p); if (p > 0.35) buzz(Math.round(10 + p * 25)); fx.puff(player.pos, 4 + Math.round(p * 8), 0.7 + p, 1.5 + p * 2); cam.shake = Math.max(cam.shake, p * 0.9); }
@@ -718,7 +719,7 @@ function play(dt) {
   if (inp.pause) { setPause(true); return; }
   if (inp.mute) toggleMute();
   if (inp.respawn) respawn(false);
-  if (respawnT > 0) { respawnT -= dt; inp.x = inp.y = 0; inp.jumpPressed = false; }
+  if (respawnT > 0) { respawnT -= dt; inp.x = inp.y = 0; inp.jumpPressed = inp.slidePressed = false; }
 
   gameTime += dt;
   runTime = onlineRace ? Math.max(0, (online.serverNow() - raceStartAt) / 1000) : runTime + dt;
@@ -1136,6 +1137,19 @@ online.onState = (id, st, viaRelay) => {
   r.gap = r.gap == null ? gap : r.gap * 0.8 + gap * 0.2;
   r.delayGoal = clamp(r.lag + r.gap * 1.15 + 30, 100, 1600);
   if (r.snaps.length < 3) r.delay = r.delayGoal;
+  // Estava sem dado novo (remoto parado no fim da extrapolação: largada depois da contagem, troca
+  // P2P ↔ servidor). Em vez de pular até a amostra nova, ancora no ponto MOSTRADO agora, um intervalo
+  // normal antes dela, e recua a linha do tempo até a âncora: o remoto segue na velocidade real e o
+  // atraso volta ao normal sozinho (encolhe devagar).
+  if (r.starved && lastS && lastS.s !== 'c' && r.rt > lastS.t) {
+    const ta = Math.max(lastS.t + 1, t - Math.max(r.gap || 0, 100) - 150);
+    if (t > ta) {
+      const q = r.player.pos;
+      r.snaps.push({ ...lastS, p: [q.x, q.y, q.z], t: ta });
+      r.delay = online.serverNow() - ta;
+    }
+  }
+  r.starved = false;
   r.snaps.push({ ...st, t });
   if (r.snaps.length > 40) r.snaps.splice(0, r.snaps.length - 40);
   r.cp = st.cp;
@@ -1276,7 +1290,7 @@ function sendMyState(dt) {
   const p = player, c = p.climb;
   online.sendState({
     r: raceId, at: Math.round(online.serverNow()), p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], y: r2(p.yaw), hs: r2(p.hs), vy: r2(p.vel.y),
-    g: p.ground ? 1 : 0, air: r2(p.airTime), s: p.state === 'climb' ? 'c' : 'm',
+    g: p.ground ? 1 : 0, air: r2(p.airTime), s: p.state === 'climb' ? 'c' : 'm', ...(p.slide ? { sl: 1 } : {}),
     ...(c ? { ck: c.kind, ct: r2(c.t), ts: r2(c.ts) } : {}), cp: cpIndex,
   });
 }
@@ -1289,9 +1303,11 @@ function updateRemotes(dt) {
   for (const r of remotes.values()) {
     const pl = r.player, sn = r.snaps;
     if (!sn.length || !pl.root.visible) continue;
-    // muda o atraso aos poucos (um degrau direto faria o remoto voltar ou pular no tempo)
-    if (r.delayGoal != null) r.delay += (r.delayGoal - r.delay) * Math.min(1, dt * 0.8);
+    // muda o atraso aos poucos (um degrau direto faria o remoto voltar ou pular no tempo):
+    // cresce rápido quando a rede piora, encolhe devagar quando melhora
+    if (r.delayGoal != null) r.delay += (r.delayGoal - r.delay) * Math.min(1, dt * (r.delayGoal > r.delay ? 2.5 : 0.6));
     const rt = now - r.delay;
+    r.rt = rt; r.starved = rt > sn[sn.length - 1].t;
     let a = sn[0], b = sn[sn.length - 1];
     for (let i = sn.length - 1; i > 0; i--) if (sn[i - 1].t <= rt) { a = sn[i - 1]; b = sn[i]; break; }
     // pacote atrasado: segue a última velocidade por até 150 ms em vez de congelar e dar um pulo depois
@@ -1300,7 +1316,8 @@ function updateRemotes(dt) {
     if (ext) a = sn[sn.length - 2];
     ra.fromArray(a.p); rb.fromArray(b.p);
     // renasceu / teleporte entre duas amostras: aparece direto no lugar novo em vez de voar até lá
-    const warp = ra.distanceToSquared(rb) > 100; // >10 m: pelo relay as amostras chegam a ~250 ms, queda rápida dá até ~6 m
+    // >10 m na horizontal ou subida >12 m (renascer); queda livre rápida pelo relay é movimento normal
+    const warp = (rb.x - ra.x) ** 2 + (rb.z - ra.z) ** 2 > 100 || rb.y - ra.y > 12;
     const k = warp ? (rt >= b.t ? 1 : 0)
       : b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1 + ext / (b.t - a.t)) : 1;
     pl.pos.lerpVectors(ra, rb, k);
@@ -1311,6 +1328,7 @@ function updateRemotes(dt) {
       pl.state = 'climb';
       pl.climb = { kind: b.ck, t: b.ct + Math.max(0, rt - b.t) / 1000 * (b.ts || 1), ts: b.ts || 1, dur: b.ck === 'climb' ? pl.climbDur : pl.dur.mantle };
     } else { pl.state = 'move'; pl.climb = null; }
+    pl.slide = b.sl && pl.state !== 'climb' ? (pl.slide || { t: 0 }) : null;
     pl.emote = r.fin != null ? 'victory' : null;
     pl.animate(dt);
     r.tag.position.set(pl.pos.x, pl.pos.y + 2.25, pl.pos.z);

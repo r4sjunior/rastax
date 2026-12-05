@@ -9,6 +9,7 @@ export class Input {
     this.touchJump = false;
     this.touchJumpPressed = false;
     this.touchSprint = false;
+    this.touchSlidePressed = false;
     this.locked = false;
     this.sens = 0.0024;
     this.padPrev = [];
@@ -46,6 +47,7 @@ export class Input {
     const knob = document.getElementById('knob');
     const bJump = document.getElementById('btnJump');
     const bRun = document.getElementById('btnRun');
+    const bSlide = document.getElementById('btnSlide');
     if (!stick) return;
     let stickId = null, ox = 0, oy = 0, lookId = null, lx = 0, ly = 0;
     const RAD = 56;
@@ -85,6 +87,7 @@ export class Input {
     bJump.addEventListener('touchstart', (e) => { this.touchJump = true; this.touchJumpPressed = true; e.preventDefault(); }, { passive: false });
     // touchcancel (notificação, gesto do sistema) também solta o pulo
     for (const ev of ['touchend', 'touchcancel']) bJump.addEventListener(ev, () => { this.touchJump = false; });
+    if (bSlide) bSlide.addEventListener('touchstart', (e) => { this.touchSlidePressed = true; e.preventDefault(); }, { passive: false });
     bRun.addEventListener('touchstart', (e) => { this.touchSprint = !this.touchSprint; bRun.classList.toggle('on', this.touchSprint); e.preventDefault(); }, { passive: false });
   }
 
@@ -103,6 +106,8 @@ export class Input {
     let pause = this.pressed.has('Escape') || this.pressed.has('KeyP');
     let respawn = this.pressed.has('KeyR');
     let mute = this.pressed.has('KeyM');
+    // deslizar: C (Ctrl não — Ctrl+W com o W segurado fecharia a aba)
+    let slidePressed = this.pressed.has('KeyC');
 
     if (this.touchMove.active) {
       x = this.touchMove.x; y = this.touchMove.y;
@@ -111,6 +116,7 @@ export class Input {
     if (this.touchSprint) sprint = true;
     if (this.touchJump) jump = true;
     if (this.touchJumpPressed) jumpPressed = true;
+    if (this.touchSlidePressed) slidePressed = true;
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const gp of pads) {
@@ -128,6 +134,7 @@ export class Input {
       if (b(10) || b(7) || b(5) || b(2)) sprint = true;
       if (edge(9)) pause = true;
       if (edge(3)) respawn = true;
+      if (edge(1)) slidePressed = true; // B / bolinha
       this.padPrev[gp.index] = gp.buttons.map((bt) => bt.pressed);
     }
 
@@ -135,7 +142,8 @@ export class Input {
     if (l > 1) { x /= l; y /= l; }
     this.pressed.clear();
     this.touchJumpPressed = false;
-    return { x, y, jump, jumpPressed, sprint, pause, respawn, mute };
+    this.touchSlidePressed = false;
+    return { x, y, jump, jumpPressed, slidePressed, sprint, pause, respawn, mute };
   }
 
   consumeLook() {

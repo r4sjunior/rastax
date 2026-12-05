@@ -173,6 +173,8 @@ body.touch.playing #touch { display: block; }
 #btnJump { right: calc(26px + env(safe-area-inset-right)); bottom: max(34px, env(safe-area-inset-bottom)); width: 92px; height: 92px; background: var(--gold); font-size: 16px; box-shadow: 0 5px 0 #a8730a; }
 #btnRun { right: calc(132px + env(safe-area-inset-right)); bottom: max(40px, env(safe-area-inset-bottom)); width: 70px; height: 70px; background: rgba(255,255,255,.75); font-size: 11px; }
 #btnRun.on { background: var(--green); color: #fff; }
+#btnSlide { right: calc(37px + env(safe-area-inset-right)); bottom: calc(max(34px, env(safe-area-inset-bottom)) + 106px); width: 70px; height: 70px; border: 0; border-radius: 50%; font-family: var(--display); color: var(--ink); background: rgba(255,255,255,.75); font-size: 10px; }
+#btnSlide:active { background: var(--green); color: #fff; }
 
 @media (max-width: 640px) {
   #title { justify-content: center; padding-left: 16px; background: rgba(20,8,18,.55); }
