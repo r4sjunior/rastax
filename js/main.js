@@ -26,6 +26,8 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 // celular/tablet: o ponteiro principal é o dedo. Notebook com tela de toque continua no modo desktop
 // (mouse, pointer lock e qualidade alta) e só mostra os botões de toque se a tela for tocada.
 const isTouch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches);
+// vibração curta no celular (Android; o Safari do iPhone não tem a API e ignora). Calada quando o som está mudo.
+const buzz = (pat) => { if (isTouch && navigator.vibrate && !(audio && audio.muted)) { try { navigator.vibrate(pat); } catch { /* ok */ } } };
 const params = new URLSearchParams(location.search);
 if (isTouch) document.body.classList.add('touch');
 else addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
@@ -574,7 +576,7 @@ function rankFor(t, frac) {
 function finishRun() {
   state = 'finish';
   player.emote = 'victory';
-  audio.finish();
+  audio.finish(); buzz([30, 60, 30, 60, 80]);
   audio.setMusic('menu');
   const wasOnline = onlineRace;
   if (wasOnline) { myFinish = runTime; online.finish(raceId, runTime); }
@@ -695,10 +697,15 @@ const SEED_COLS = [new THREE.Color(0.3, 2.8, 0.9), new THREE.Color(3, 2.2, 0.3),
 function handleEvents() {
   for (const e of player.ev) {
     if (e.type === 'jump') { audio.jump(); fx.puff(player.pos, 3, 0.6, 1.2); }
+    else if (e.type === 'walljump') {
+      audio.jump(); audio.vault(); buzz(14);
+      fx.puff(pc.set(player.pos.x - e.nx * 0.35, player.pos.y + 1, player.pos.z - e.nz * 0.35), 6, 0.8, 1.6);
+      cam.shake = Math.max(cam.shake, 0.25);
+    }
     else if (e.type === 'vault') audio.vault();
     else if (e.type === 'land') {
       const p = clamp((-e.v - 6) / 18, 0, 1);
-      if (e.air > 0.25) { audio.land(p); fx.puff(player.pos, 4 + Math.round(p * 8), 0.7 + p, 1.5 + p * 2); cam.shake = Math.max(cam.shake, p * 0.9); }
+      if (e.air > 0.25) { audio.land(p); if (p > 0.35) buzz(Math.round(10 + p * 25)); fx.puff(player.pos, 4 + Math.round(p * 8), 0.7 + p, 1.5 + p * 2); cam.shake = Math.max(cam.shake, p * 0.9); }
     } else if (e.type === 'step') { audio.footstep(); if (player.hs > PHYS.RUN + 1) fx.puff(player.pos, 1, 0.4, 0.6); }
     else if (e.type === 'climb') audio.climb();
     else if (e.type === 'bounce') { if (e.box.power) audio.trampoline(); else audio.bounce(); level.bouncePad(e.box); fx.burst(player.pos.clone().add(new THREE.Vector3(0, 0.3, 0)), new THREE.Color(0.3, 2.8, 0.9), 30, 5); cam.shake = 0.5; }
@@ -725,6 +732,8 @@ function play(dt) {
     player.ext.x += Math.cos(a) * k; player.ext.z += Math.sin(a) * k;
   }
   player.update(dt, inp, cam.yaw, level.boxes);
+  // primeira vez encostando numa parede alta no ar: ensina o salto na parede
+  if (player.wall && !seen.wallkick && !onlineRace) { markSeen('wallkick'); toast(`Na parede: <b>${isTouch ? 'PULO' : 'ESPAÇO'}</b> para saltar dela`, 2.8, 'hint'); }
   handleEvents();
   if (player.ground && level.stepOn(player.ground)) audio.tileBreak();
   // perigos: drone (cone de luz) ou laser ligado devolvem ao último sound system
@@ -732,6 +741,7 @@ function play(dt) {
     const hz = level.hazardAt(player.pos);
     if (hz) {
       if (hz.type === 'laser') audio.laserZap(); else audio.droneAlert();
+      buzz(60);
       fx.burst(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), hz.type === 'laser' ? new THREE.Color(3, 0.3, 0.3) : new THREE.Color(3, 2.6, 1), 30, 5);
       toast(STORY.pego, 2, 'hint');
       cam.shake = 0.6;
@@ -748,7 +758,7 @@ function play(dt) {
     if (L.got) continue; // as já salvas (apagadas) também valem pontos de novo
     if (L.pos.distanceToSquared(pc.copy(player.pos).setY(player.pos.y + 0.9)) < 1.6 * 1.6) {
       L.got = true; pending.add(L.idx);
-      audio.letter();
+      audio.letter(); buzz(25);
       fx.burst(L.pos, new THREE.Color(3, 2.4, 0.4), 50, 6);
       bigLetter(L.ch);
       drawWords();
@@ -773,7 +783,7 @@ function play(dt) {
     if (cp.idx <= cpIndex) continue;
     const dx = cp.pos.x - player.pos.x, dz = cp.pos.z - player.pos.z;
     if (dx * dx + dz * dz < 2.7 * 2.7 && Math.abs(cp.pos.y - player.pos.y) < 2.5) {
-      cpIndex = cp.idx; level.activateCP(cp); audio.checkpoint();
+      cpIndex = cp.idx; level.activateCP(cp); audio.checkpoint(); buzz([18, 50, 18]);
       toast(`CHECKPOINT <b>${cp.idx + 1}/${level.checkpoints.length}</b>`, 2, 'cp');
       fx.burst(cp.pos.clone().add(new THREE.Vector3(0, 1, 0)), new THREE.Color(0.3, 2.6, 0.8), 40, 5);
     }
@@ -1112,8 +1122,13 @@ online.onRoom = (room) => {
 online.onState = (id, st, viaRelay) => {
   const r = remotes.get(id);
   if (!r || st.r !== raceId) return;
-  r.delay = viaRelay ? 450 : 130;
-  r.snaps.push({ t: performance.now(), ...st });
+  // linha do tempo no relógio do servidor, pela hora em que o outro ENVIOU (at): oscilação da rede não vira tranco.
+  // Pelo servidor (relay) a mesma amostra pode vir repetida em vários polls: descarta.
+  const t = Number.isFinite(st.at) ? st.at : online.serverNow();
+  const lastS = r.snaps[r.snaps.length - 1];
+  if (lastS && t <= lastS.t) return;
+  r.delay = viaRelay ? 600 : 140;
+  r.snaps.push({ ...st, t });
   if (r.snaps.length > 40) r.snaps.splice(0, r.snaps.length - 40);
   r.cp = st.cp;
 };
@@ -1221,7 +1236,7 @@ async function beginOnlineRace(room) {
     if (!r) continue;
     r.fin = null; r.cp = -1; r.snaps.length = 0; r.name = p.name;
     const q = slotPos(p.slot);
-    r.snaps.push({ t: performance.now(), p: [q.x, q.y, q.z], y: level.start.yaw, hs: 0, vy: 0, g: 1, air: 0, s: 'm', r: raceId, cp: -1 });
+    r.snaps.push({ t: online.serverNow(), p: [q.x, q.y, q.z], y: level.start.yaw, hs: 0, vy: 0, g: 1, air: 0, s: 'm', r: raceId, cp: -1 });
     r.player.root.visible = true; r.tag.visible = true;
   }
 }
@@ -1252,7 +1267,7 @@ function sendMyState(dt) {
   sendAcc = 0;
   const p = player, c = p.climb;
   online.sendState({
-    r: raceId, p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], y: r2(p.yaw), hs: r2(p.hs), vy: r2(p.vel.y),
+    r: raceId, at: Math.round(online.serverNow()), p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], y: r2(p.yaw), hs: r2(p.hs), vy: r2(p.vel.y),
     g: p.ground ? 1 : 0, air: r2(p.airTime), s: p.state === 'climb' ? 'c' : 'm',
     ...(c ? { ck: c.kind, ct: r2(c.t), ts: r2(c.ts) } : {}), cp: cpIndex,
   });
@@ -1262,14 +1277,18 @@ const GROUND = { type: 'solid' };
 const ra = new THREE.Vector3(), rb = new THREE.Vector3();
 let boardAcc = 0;
 function updateRemotes(dt) {
-  const now = performance.now();
+  const now = online.serverNow();
   for (const r of remotes.values()) {
     const pl = r.player, sn = r.snaps;
     if (!sn.length || !pl.root.visible) continue;
     const rt = now - r.delay;
     let a = sn[0], b = sn[sn.length - 1];
     for (let i = sn.length - 1; i > 0; i--) if (sn[i - 1].t <= rt) { a = sn[i - 1]; b = sn[i]; break; }
-    const k = b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1) : 1;
+    // pacote atrasado: segue a última velocidade por até 150 ms em vez de congelar e dar um pulo depois
+    // (não na escalada, que tem trajetória própria)
+    const ext = rt > b.t && sn.length > 1 && b.s !== 'c' ? 0.15 * 1000 : 0;
+    if (ext) a = sn[sn.length - 2];
+    const k = b.t > a.t ? clamp((rt - a.t) / (b.t - a.t), 0, 1 + ext / (b.t - a.t)) : 1;
     ra.fromArray(a.p); rb.fromArray(b.p);
     pl.pos.lerpVectors(ra, rb, k);
     pl.root.position.copy(pl.pos);

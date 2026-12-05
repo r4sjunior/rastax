@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const PHYS = {
-  HEIGHT: 1.8, R: 0.34, G: 26, JUMP: 8.7, RUN: 6.6, SPRINT: 9.8, BOUNCE: 16.2, STEP: 0.45,
+  HEIGHT: 1.8, R: 0.34, G: 26, JUMP: 8.7, RUN: 6.6, SPRINT: 9.8, BOUNCE: 16.2, STEP: 0.45, WALLKICK: 7.2,
 };
 const { R, G } = PHYS;
 const H = PHYS.HEIGHT;
@@ -63,6 +63,8 @@ export class Player {
     this.time = 0;
     this.ev = [];
     this.runPhase = 0;
+    this.wall = null;      // parede encostada no ar: { b, nx, nz, t } (t = janela para o salto na parede)
+    this.lastWallB = null; // última parede usada (não vale repetir a mesma sem pisar no chão)
   }
 
   // ---------- animações ----------
@@ -161,6 +163,7 @@ export class Player {
     this.lastGround = null;
     this.lastGroundY = p.y;
     this.airTime = 0;
+    this.wall = null; this.lastWallB = null;
     this.root.position.copy(p);
   }
 
@@ -239,6 +242,16 @@ export class Player {
       this.lastGround = null;
       this.ev.push({ type: 'jump' });
     }
+    // salto na parede: no ar, encostado numa parede (ou há pouco), aperta pular -> impulso para longe dela
+    if (this.wall) this.wall.t -= dt;
+    if (this.buffer > 0 && !wasGround && this.wall && this.wall.t > 0 && this.wall.b !== this.lastWallB) {
+      const w = this.wall;
+      this.vel.x = w.nx * PHYS.WALLKICK; this.vel.z = w.nz * PHYS.WALLKICK;
+      this.vel.y = PHYS.JUMP * 0.92;
+      this.yaw = Math.atan2(w.nx, w.nz);
+      this.lastWallB = w.b; this.wall = null; this.buffer = 0; this.jumped = true;
+      this.ev.push({ type: 'walljump', nx: w.nx, nz: w.nz });
+    }
     let g = (this.vel.y < 0 ? G * 1.22 : G) * this.gScale;
     if (this.jumped && !inp.jump && this.vel.y > 0) g *= 2.1; // pulo curto se soltar cedo
     this.vel.y = Math.max(this.vel.y - g * dt, -40);
@@ -270,6 +283,7 @@ export class Player {
       }
       this.airTime = 0;
       this.jumped = false;
+      this.wall = null; this.lastWallB = null;
       this.lastGroundY = this.pos.y;
       if (this.ground.type === 'bounce') {
         this.vel.y = this.ground.power || PHYS.BOUNCE; this.ev.push({ type: 'bounce', box: this.ground });
@@ -308,6 +322,15 @@ export class Player {
         } else if (hd > 0.6 && hd <= 2.45 && this.vel.y < 7) {
           if (this.startClimb(ht, boxes, 'mantle')) break;
         }
+      }
+    }
+
+    // guarda a parede encostada no ar (paredes altas demais para escalar viram apoio do salto na parede)
+    if (this.state === 'move' && !this.ground) {
+      for (const ht of hits) {
+        if (ht.b.type !== 'solid' || ht.b.max.y - this.pos.y < 1.2) continue;
+        this.wall = { b: ht.b, nx: ht.nx, nz: ht.nz, t: 0.22 };
+        break;
       }
     }
 
