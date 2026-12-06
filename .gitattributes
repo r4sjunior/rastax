@@ -1,11 +1,10 @@
 # binários: nunca converter fim de linha
 *.glb binary
-*.vxm binary
-*.vxr binary
-*.vxa binary
 *.png binary
 *.jpg binary
-# scripts do Windows precisam de CRLF
-*.bat text eol=crlf
-*.vox binary
 *.webp binary
+*.ttf binary
+*.asset -text merge=unityyamlmerge
+*.unity -text merge=unityyamlmerge
+*.prefab -text merge=unityyamlmerge
+*.meta -text

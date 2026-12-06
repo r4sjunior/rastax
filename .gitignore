@@ -1,6 +1,27 @@
-node_modules/
-.vercel/
+# Unity: gerado pelo editor
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.booproj
+*.unityproj
+.vs/
+.vscode/
+.idea/
 *.log
+crashlytics-buildid.txt
+sysinfo.txt
 
-.vercel
+# local / segredos
 .env*
+.vercel/
