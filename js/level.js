@@ -543,6 +543,68 @@ export function buildLevel(scene, T, def = 7) {
     }
   }
 
+  // ---------- vão baixo: só passa DESLIZANDO (fases 22+; as antigas não usam, o ranking delas não muda) ----------
+  // Portal com faixa listrada de perigo. O vão embaixo tem 1,15 m: em pé (1,8 m) bate, deslizando (0,95 m) passa.
+  // Pular por cima não dá: o pulo leva o pé a ~1,5 m e a borda fica a 4,2 m — mais de 2,45 m acima do pé, fora do
+  // alcance da subida de borda no ar (com 3,4 m o rasta pulava, agarrava a borda e passava por cima).
+  // Uma linha neon no chão marca onde começar o deslize e uma semente embaixo premia quem passa rente.
+  const GATE_GAP = 1.15, GATE_TOP = 4.2;
+  function stripeMat() {
+    if (M.stripe) return;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffc61a'; g.fillRect(0, 0, 64, 64);
+    g.fillStyle = '#1a1020';
+    for (let k = -64; k < 128; k += 32) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 16, 0); g.lineTo(k + 16 - 64, 64); g.lineTo(k - 64, 64); g.closePath(); g.fill(); }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    M.stripe = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.2, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.18 });
+  }
+  function gateAt(info, a) {
+    stripeMat();
+    const [dx, dz] = dir();
+    const c = P(a, info.lat);
+    const [w, d] = dims(0.45, info.W);
+    const y0 = info.top + GATE_GAP, y1 = info.top + GATE_TOP;
+    // faixa listrada (UV em metros: as listras ficam do mesmo tamanho em qualquer largura)
+    add('stripe', boxGeo(w, y1 - y0, d, 1.1, false).translate(c.x, (y0 + y1) / 2, c.z));
+    collider(c.x - w / 2, y0, c.z - d / 2, c.x + w / 2, y1, c.z + d / 2);
+    // postes nas pontas e luz no alto (mostra a passagem de longe)
+    for (const sg of [-1, 1]) {
+      const q = P(a, info.lat + sg * (info.W / 2 - 0.18));
+      add('dark', plainBox(0.32, GATE_TOP + 0.2, 0.32, q.x, info.top + (GATE_TOP + 0.2) / 2, q.z));
+      collider(q.x - 0.16, info.top, q.z - 0.16, q.x + 0.16, info.top + GATE_TOP + 0.2, q.z + 0.16);
+      bulbs.push({ p: new THREE.Vector3(q.x, info.top + GATE_TOP + 0.32, q.z), c: BULB_COLORS[1], s: 1.5 });
+    }
+    // luz embaixo da faixa (mostra a altura do vão)
+    const [lw, ld] = dims(0.08, info.W - 0.5);
+    add('neonY', plainBox(lw, 0.05, ld, c.x, y0 - 0.03, c.z));
+    // linha no chão ~3 m antes: deslize a partir daqui
+    const m = P(a - 3, info.lat);
+    add('neonY', plainBox(lw * 1.5, 0.03, ld, m.x, info.top + 0.02, m.z));
+    seed(c.x - dx * 0.2, info.top + 0.55, c.z - dz * 0.2);
+  }
+  function lowGate() {
+    hint('baixo', 'Vão baixo: <b>DESLIZE</b> por baixo (C · bolinha · DESLIZA)', s - 3);
+    const info = roof({ L: R(14, 16), W: R(7, 9), dy: R(-0.4, 0.4), props: false, seedsOn: false });
+    const a = info.s0 + info.L * 0.55;
+    gateAt(info, a);
+    // dificuldade alta: segundo vão logo depois (um deslize bem na hora passa os dois)
+    if (D >= 0.5) gateAt(info, a + 3.2);
+  }
+  // rasteira: aterrissa e já desliza, pula a mureta, desliza de novo
+  function rasteira() {
+    hint('rasteira', 'Rasteira: <b>desliza</b>, passa a mureta, <b>desliza</b> de novo', s - 3);
+    const info = roof({ gap: R(2.4, 3.0), L: R(17, 19), W: R(7, 8.5), dy: R(-0.6, 0.2), props: false, seedsOn: false });
+    gateAt(info, info.s0 + 6.0); // dá ~3 m depois de aterrissar para começar o deslize
+    const c = P(info.s0 + info.L / 2 + 0.8, info.lat);
+    const [w, d] = dims(0.35, info.W);
+    add('tile', plainBox(w, 0.9, d, c.x, info.top + 0.45, c.z));
+    collider(c.x - w / 2, info.top, c.z - d / 2, c.x + w / 2, info.top + 0.9, c.z + d / 2);
+    seed(c.x, info.top + 1.9, c.z);
+    gateAt(info, info.s1 - 4.2);
+  }
+
   // caixas d'água como degraus até um telhado alto
   function tankAt(x, z, y0, h) {
     add('dark', plainBox(1.9, 0.3, 1.9, x, y0 + 0.15, z));
@@ -625,10 +687,12 @@ export function buildLevel(scene, T, def = 7) {
     const g = new THREE.Group();
     g.add(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.25, 0.9), M.dark));
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), M.laser); eye.position.y = -0.15; g.add(eye);
+    // as 4 hélices numa malha só (antes eram 4 draw calls por drone; o disco girando no próprio eixo
+    // não muda nada na tela, então não precisa girar)
+    const rotorGeo = mergeGeometries([[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]]
+      .map(([x, z]) => new THREE.CylinderGeometry(0.28, 0.28, 0.03, 12).translate(x, 0.12, z)), false);
+    g.add(new THREE.Mesh(rotorGeo, M.metal));
     const rotors = [];
-    for (const [x, z] of [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]]) {
-      const ro = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.03, 12), M.metal); ro.position.set(x, 0.12, z); g.add(ro); rotors.push(ro);
-    }
     const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 24, 1, true).translate(0, -h / 2, 0),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.4, 0.6), transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
     g.add(cone);
@@ -870,6 +934,19 @@ export function buildLevel(scene, T, def = 7) {
   function letterSpot(hard) { letterReq.push({ hard, ox, oz, di, s0: last.s0, s1: last.s1, lat: last.lat, W: last.W, top: last.top, bi: last.bi, order: roofLog.length - 1 }); }
   const LETTER_COLS = [new THREE.Color(0.3, 2.6, 0.8), new THREE.Color(3, 2.2, 0.3), new THREE.Color(3, 0.4, 0.3)];
   const letterQueue = [...(def.letters || [])]; // índices de CRYPTORASTAS, na ordem do percurso
+  const orbitGeo = new THREE.BufferGeometry();
+  {
+    const pos = [], col = [];
+    for (let j = 0; j < 6; j++) {
+      const a = (j / 6) * Math.PI * 2, c = LETTER_COLS[j % 3];
+      pos.push(Math.cos(a) * 0.95, Math.sin(a * 2) * 0.3, Math.sin(a) * 0.95); col.push(c.r, c.g, c.b);
+    }
+    orbitGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    orbitGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  }
+  const orbitOpts = { map: T.glowTex, size: 0.28 / Math.tan(THREE.MathUtils.degToRad(31)), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending };
+  const orbitMat = new THREE.PointsMaterial({ ...orbitOpts, opacity: 0.9 });
+  const orbitMatTaken = new THREE.PointsMaterial({ ...orbitOpts, opacity: 0.2 });
   function letterAt(x, y, z) {
     const idx = letterQueue.shift();
     if (idx == null) return;
@@ -880,11 +957,9 @@ export function buildLevel(scene, T, def = 7) {
     const mesh = new THREE.Mesh(letterGeo(ch), mat); g.add(mesh);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.glowTex, color: new THREE.Color(2.2, 1.8, 0.5), transparent: true, opacity: taken ? 0.15 : 0.65, depthWrite: false, blending: THREE.AdditiveBlending }));
     halo.scale.setScalar(2.6); g.add(halo);
-    const orbit = new THREE.Group();
-    for (let j = 0; j < 6; j++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: T.glowTex, color: LETTER_COLS[j % 3], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: taken ? 0.2 : 0.9 }));
-      sp.scale.setScalar(0.28); const a = (j / 6) * Math.PI * 2; sp.position.set(Math.cos(a) * 0.95, Math.sin(a * 2) * 0.3, Math.sin(a) * 0.95); orbit.add(sp);
-    }
+    // 6 brilhos girando em volta: um só objeto de pontos (antes 6 sprites = 6 draw calls por letra).
+    // Tamanho em metros igual ao do sprite antigo (0,28 m) com a câmera de 62°: 0,28 / tan(31°).
+    const orbit = new THREE.Points(orbitGeo, taken ? orbitMatTaken : orbitMat);
     g.add(orbit);
     g.position.set(x, y, z);
     group.add(g);
@@ -972,7 +1047,7 @@ export function buildLevel(scene, T, def = 7) {
     CP: checkpoint, finish: finishChunk, tower, stairs, zig, leap, mover2: doubleMover,
     mureta, tanks: tankSteps, varal: pendulum, toldo: awning, drone, antena: antenna, giro: spinner, escuro: () => pillars({ blink: true }),
     liso: slipRoof, calha: gutter, telhas: crumble, raio: lightning, laser, elevador: elevator, vento: fan, outdoor: billboard,
-    subida: longClimb, anel: ringBoost, letra: () => letterSpot(false), 'letra!': () => letterSpot(true),
+    subida: longClimb, anel: ringBoost, baixo: lowGate, rasteira, letra: () => letterSpot(false), 'letra!': () => letterSpot(true),
   };
   const marks = [];
   for (const c of SEQ) {
@@ -1308,6 +1383,7 @@ export function buildLevel(scene, T, def = 7) {
       m.dispose();
     }
     for (const t of texs) t.dispose();
+    orbitGeo.dispose(); orbitMat.dispose(); orbitMatTaken.dispose(); // compartilhados (podem não estar na cena)
     if (def.murals) def.murals.forEach((t) => t.dispose()); // murais desta fase
   }
 

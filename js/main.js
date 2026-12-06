@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures, makeMurals } from './textures.js';
 import { createSky, setSkyTheme } from './sky.js';
 import { buildLevel, BASE } from './level.js';
-import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX } from './levels.js';
+import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX, MENU_MUSICA } from './levels.js';
 import { STORY, WORD } from './story.js';
 import { CHARACTERS } from './characters.js';
 import { Weather } from './weather.js';
@@ -17,7 +17,8 @@ import { Player, PHYS, angDiff } from './player.js';
 import { Input } from './input.js';
 import { GameAudio } from './audio.js';
 import { FX } from './fx.js';
-import { Quality } from './quality.js';
+import { Quality, CHOICES, PROFILES } from './quality.js';
+import { loadSettings, saveSettings, DEFAULTS } from './settings.js';
 import * as Rank from './ranking.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,8 +28,10 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 // (mouse, pointer lock e qualidade alta) e só mostra os botões de toque se a tela for tocada.
 const isTouch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches);
 // vibração curta no celular (Android; o Safari do iPhone não tem a API e ignora). Calada quando o som está mudo.
-const buzz = (pat) => { if (isTouch && navigator.vibrate && !(audio && audio.muted)) { try { navigator.vibrate(pat); } catch { /* ok */ } } };
+const buzz = (pat) => { if (isTouch && cfg.vibrar && navigator.vibrate && !(audio && audio.muted)) { try { navigator.vibrate(pat); } catch { /* ok */ } } };
 const params = new URLSearchParams(location.search);
+// preferências do jogador (painel CONFIGURAÇÕES): volumes, câmera, tremor, FPS, botões de toque, vibração
+const cfg = loadSettings();
 if (isTouch) document.body.classList.add('touch');
 else addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
 
@@ -85,9 +88,10 @@ composer.addPass(new OutputPass());
 // perfis de qualidade (resolução, sombra, bloom, MSAA, partículas) — ver js/quality.js
 const Q = new Quality({ renderer, composer, bloom, sun, scene, isTouch, onChange: (q) => drawQuality(q) });
 function drawQuality(q = Q) {
-  const a = document.getElementById('btnQual'), b = document.getElementById('btnQual2');
-  if (a) a.textContent = `⚙ ${q.label}`;
-  if (b) b.textContent = `QUALIDADE: ${q.label}`;
+  const seg = document.getElementById('cfQual');
+  if (!seg) return;
+  for (const b of seg.children) b.classList.toggle('on', b.dataset.q === q.choice);
+  document.getElementById('cfQualInfo').textContent = `Agora: ${q.label} · resolução ${Math.round(q.pixelRatio() * 100)}%` + (q.auto ? ' · ajusta sozinho se pesar' : '');
 }
 
 addEventListener('resize', () => {
@@ -269,6 +273,7 @@ function drawFasePicker(pending = false) {
   $('fasePick').classList.toggle('busy', pending);
   $('fasePick').classList.toggle('locked', online.active && !online.isHost);
   $('bestLine').textContent = '';
+  drawContinue();
 }
 
 // ---------- personagens ----------
@@ -472,6 +477,9 @@ function backToTitle() {
   $('finish').classList.remove('show');
   $('hud').classList.remove('show');
   $('countdown').className = '';
+  $('pause').classList.remove('show');
+  $('fade').classList.remove('on'); respawnT = 0;
+  clearRunFx();
   document.body.classList.remove('playing');
   input.enabled = false;
   onlineRace = false;
@@ -484,6 +492,14 @@ function backToTitle() {
   drawFasePicker();
   drawWords();
   drawLobby();
+}
+
+// some com o que é só da corrida (linhas de velocidade, aviso, letra grande) e solta o ritmo da trilha
+function clearRunFx() {
+  $('speed').style.opacity = 0;
+  $('bigLetter').classList.remove('show');
+  $('toast').className = ''; toastTimer = 0;
+  audio.intensity(0);
 }
 
 function resetRun() {
@@ -514,7 +530,7 @@ function startGame() {
   audio.init();
   audio.setMusic(lv.trilha, lv.musica && lv.musica.id);
   // fala de abertura da fase: automática só na primeira vez
-  if (!seen['f' + lv.n] && !params.has('auto')) {
+  if (!seen['f' + lv.n] && !params.has('auto') && lv.abertura) {
     $('title').classList.remove('show'); $('finish').classList.remove('show');
     showStory([lv.abertura], () => { markSeen('f' + lv.n); beginPlay(); }, { title: `${lv.label} · ${lv.name}` });
     return;
@@ -543,9 +559,42 @@ function beginPlay() {
 // ranking: ticket do servidor quando a corrida começa de verdade (o tempo é conferido com o relógio dele)
 function newTicket() { if (rankedLevel && !onlineRace) Rank.startTicket(LEVELS[faseIdx].rankId); }
 
+const lockPointer = () => { if (!isTouch && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } } };
 function setPause(p) {
-  if (p && state === 'play') { state = 'pause'; $('pause').classList.add('show'); audio.pause(true); if (document.exitPointerLock) document.exitPointerLock(); }
-  else if (!p && state === 'pause') { state = 'play'; $('pause').classList.remove('show'); audio.pause(false); if (!isTouch) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch { /* ok */ } } }
+  if (p && state === 'play') {
+    state = 'pause';
+    const lv = LEVELS[faseIdx];
+    $('pauseFase').textContent = `${lv.label} · ${lv.name} · ${fmt(runTime)}`;
+    // corrida online: não dá para reiniciar sozinho; o menu volta para a sala
+    $('btnRestart').hidden = onlineRace;
+    $('btnMenu').textContent = onlineRace ? 'VOLTAR À SALA' : 'MENU PRINCIPAL';
+    $('pause').classList.add('show'); audio.pause(true); audio.back();
+    $('speed').style.opacity = 0; // linhas de velocidade voltam sozinhas ao continuar
+    if (document.exitPointerLock) document.exitPointerLock();
+    // sem foco automático: quem pausou segurando ESPAÇO soltaria a tecla em cima do CONTINUAR
+  } else if (!p && state === 'pause') {
+    if (subPanel()) return; // configurações/sair abertos por cima: fecha eles primeiro
+    state = 'play'; $('pause').classList.remove('show'); audio.pause(false); audio.click(); blurUi();
+    lockPointer();
+  }
+}
+// REINICIAR FASE: tudo do zero (tempo, sementes, letras desta corrida, checkpoints e obstáculos)
+function restartRun() {
+  if (state !== 'pause' || onlineRace) return;
+  $('pause').classList.remove('show'); audio.pause(false); audio.click(); blurUi();
+  $('fade').classList.remove('on'); respawnT = 0;
+  clearRunFx();
+  resetRun();
+  cam.yaw = player.yaw;
+  state = 'play';
+  newTicket();
+  lockPointer();
+}
+// MENU PRINCIPAL: encerra a corrida (nada continua rodando) e volta à tela inicial
+function goMenu() {
+  if (state !== 'pause') return;
+  audio.pause(false);
+  backToTitle();
 }
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement && state === 'play' && !isTouch && !params.has('auto')) setPause(true);
@@ -575,6 +624,7 @@ function rankFor(t, frac) {
 
 function finishRun() {
   state = 'finish';
+  $('speed').style.opacity = 0; audio.intensity(0);
   player.emote = 'victory';
   audio.finish(); buzz([30, 60, 30, 60, 80]);
   audio.setMusic('menu');
@@ -666,6 +716,7 @@ function updateCamera(dt) {
   if (hit) dist = Math.max(0.7, hit.distance - 0.35);
   cam.cur = dist < cam.cur ? dist : damp(cam.cur, dist, 4, dt);
   camera.position.copy(cam.target).addScaledVector(off, cam.cur);
+  if (cam.shake > 0 && !cfg.tremor) cam.shake = 0;
   if (cam.shake > 0) {
     cam.shake = Math.max(0, cam.shake - dt * 2.5);
     const s = cam.shake * cam.shake * 0.35;
@@ -809,7 +860,11 @@ function toggleMute() {
 
 let last = performance.now(), pickDir = 0, pickDirY = 0;
 // ?fps: medidor na tela (FPS, tempo de frame, perfil e resolução) para comparar antes/depois
-const fpsEl = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fpsMeter' }) : null;
+let fpsEl = null;
+function setFpsMeter(on) {
+  if (on && !fpsEl) fpsEl = Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fpsMeter' });
+  else if (!on && fpsEl) { fpsEl.remove(); fpsEl = null; }
+}
 let fpsAcc = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -826,7 +881,10 @@ renderer.setAnimationLoop(() => {
   else {
     const inp = input.poll(dt);
     if (storyQ) { if (inp.jumpPressed || inp.pause) advanceStory(); inp.x = inp.y = 0; }
-    if (state === 'pause' && inp.pause) setPause(false);
+    if (inp.pause || inp.nav.b) { if (!menuBack() && state === 'pause') setPause(false); }
+    else menuNav(inp.nav);
+    // controle na tela inicial: A joga
+    if (state === 'title' && inp.nav.a && !storyQ && !online.active && !uiBusyNow() && $('title').classList.contains('show')) startGame();
     // ←/→ trocam o personagem e ↑/↓ a fase na tela inicial (teclado ou controle)
     const dir = state === 'title' && !storyQ && Math.abs(inp.x) > 0.6 ? Math.sign(inp.x) : 0;
     if (dir && dir !== pickDir && !uiBusyNow()) selectChar(charIdx + dir);
@@ -923,8 +981,8 @@ $('btnRank2').addEventListener('click', openRank);
 $('btnRankClose').addEventListener('click', () => { audio.click(); $('rankPanel').classList.remove('show'); });
 $('btnLogin').addEventListener('click', () => { audio.click(); Rank.signIn(); });
 $('btnUser').addEventListener('click', () => Rank.openProfile());
-const uiBusyNow = () => $('rankPanel').classList.contains('show') || $('onlinePanel').classList.contains('show') || !!document.querySelector('.cl-modalBackdrop');
-const uiBusy = (e) => $('rankPanel').classList.contains('show') || e.target.closest?.('input, textarea, [contenteditable], .cl-rootBox, .cl-modalBackdrop') || document.querySelector('.cl-modalBackdrop');
+const uiBusyNow = () => !!subPanel() || $('rankPanel').classList.contains('show') || $('onlinePanel').classList.contains('show') || !!document.querySelector('.cl-modalBackdrop');
+const uiBusy = (e) => uiBusyNow() || e.target.closest?.('input, textarea, [contenteditable], .cl-rootBox, .cl-modalBackdrop') || document.querySelector('.cl-modalBackdrop');
 
 // ---------- UI ----------
 $('btnPlay').addEventListener('click', () => { audio.click(); startGame(); });
@@ -932,7 +990,18 @@ $('chPrev').addEventListener('click', () => selectChar(charIdx - 1));
 $('chNext').addEventListener('click', () => selectChar(charIdx + 1));
 $('btnChar').addEventListener('click', backToTitle);
 $('btnResume').addEventListener('click', () => setPause(false));
-$('btnRestart').addEventListener('click', () => { $('pause').classList.remove('show'); audio.pause(false); resetRun(); state = 'play'; newTicket(); if (!isTouch) { try { canvas.requestPointerLock(); } catch { /* ok */ } } });
+$('btnRestart').addEventListener('click', restartRun);
+$('btnMenu').addEventListener('click', goMenu);
+$('btnQuit').addEventListener('click', openQuit);
+$('btnContinue').addEventListener('click', () => {
+  const i = continueTarget();
+  if (i < 0 || state !== 'title' || storyQ) return;
+  audio.click();
+  clearTimeout(faseTimer);
+  if (i !== faseIdx) loadFase(i);
+  startGame();
+});
+$('btnCredits').addEventListener('click', openCredits);
 $('btnAgain').addEventListener('click', () => { audio.click(); startGame(); });
 $('btnNext').addEventListener('click', () => { if (storyQ) return; audio.click(); loadFase(Math.min(LEVELS.length - 1, faseIdx + 1)); state = 'title'; startGame(); });
 $('faPrev').addEventListener('click', () => selectFase(faseIdx - 1));
@@ -951,13 +1020,183 @@ $('btnCopy').addEventListener('click', () => {
 });
 $('btnMute').addEventListener('click', (e) => { e.stopPropagation(); audio.init(); toggleMute(); });
 $('btnPauseT').addEventListener('click', () => setPause(true));
-for (const id of ['btnQual', 'btnQual2']) $(id).addEventListener('click', (e) => { e.stopPropagation(); audio.click(); Q.cycle(); toast(`Qualidade: <b>${Q.label}</b>`, 1.6); });
+for (const id of ['btnQual', 'btnQual2']) $(id).addEventListener('click', (e) => { e.stopPropagation(); openSettings(); });
 addEventListener('keydown', (e) => {
   if (uiBusy(e)) { if (e.code === 'Escape') $('rankPanel').classList.remove('show'); return; }
   if (storyQ) { if (storyQ.t > 0.3) advanceStory(); e.preventDefault(); return; }
+  // tecla num botão focado (navegação pelo teclado): o próprio botão responde
+  if (e.target.closest?.('button')) return;
   if (state === 'title' && !online.active && !uiBusyNow() && (e.code === 'Enter' || e.code === 'Space')) startGame();
   else if (state === 'finish' && e.code === 'Enter' && $('finish').classList.contains('show')) startGame();
 });
+
+// ---------- menus: configurações, créditos, sair e navegação por controle/teclado ----------
+const SUBS = ['bye', 'quitPanel', 'settings', 'credits'];
+function subPanel() { for (const id of SUBS) if ($(id).classList.contains('show')) return $(id); return null; }
+const blurUi = () => { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); };
+// foca o primeiro botão do painel (controle e teclado já começam navegando)
+function focusFirst(panel) {
+  const el = panel.querySelector('button:not([hidden]):not(:disabled), input');
+  if (el) { try { el.focus({ preventScroll: true }); } catch { /* ok */ } }
+}
+function openPanel(id, first = null) {
+  $(id).classList.add('show');
+  if (first) { try { first.focus({ preventScroll: true }); } catch { /* ok */ } } else focusFirst($(id));
+}
+function closePanel(id) {
+  if (!$(id).classList.contains('show')) return;
+  $(id).classList.remove('show'); audio.back(); blurUi();
+  // voltou para a pausa: o foco volta para ela
+  if (state === 'pause' && !subPanel()) focusFirst($('pause'));
+  else if (state === 'title' && !subPanel()) blurUi();
+}
+// ESC / B do controle: fecha o painel de cima; na pausa sem painel por cima, continua a corrida
+function menuBack() {
+  const top = subPanel();
+  if (top) { if (top.id === 'bye') return true; closePanel(top.id); return true; }
+  if ($('rankPanel').classList.contains('show')) { audio.back(); $('rankPanel').classList.remove('show'); blurUi(); return true; }
+  if ($('onlinePanel').classList.contains('show')) { audio.back(); $('onlinePanel').classList.remove('show'); blurUi(); return true; }
+  return false;
+}
+const NAV = ['bye', 'quitPanel', 'settings', 'credits', 'rankPanel', 'onlinePanel', 'pause', 'finish'];
+function menuNav(n) {
+  if (!n || (!n.dx && !n.dy && !n.a) || storyQ) return;
+  let panel = null;
+  for (const id of NAV) if ($(id).classList.contains('show')) { panel = $(id); break; }
+  if (!panel) return;
+  const items = [...panel.querySelectorAll('button, input[type=range]')].filter((el) => !el.disabled && el.offsetParent !== null);
+  if (!items.length) return;
+  let i = items.indexOf(document.activeElement);
+  const cur = items[i];
+  if (n.dx && cur && cur.type === 'range') {
+    cur.value = Number(cur.value) + n.dx * (Number(cur.step) || 1);
+    cur.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  const d = n.dy || n.dx;
+  if (d) {
+    i = i < 0 ? 0 : (i + d + items.length) % items.length;
+    items[i].focus({ preventScroll: true });
+    items[i].scrollIntoView({ block: 'nearest' });
+    audio.hover();
+  } else if (n.a) {
+    if (cur) cur.click(); else items[0].focus();
+  }
+}
+// som ao passar o mouse nos botões
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const b = e.target.closest?.('button');
+  if (b && b !== e.relatedTarget?.closest?.('button') && !b.disabled) audio.hover();
+});
+
+// CONFIGURAÇÕES
+function openSettings() { audio.click(); drawSettings(); openPanel('settings'); }
+const RANGE_IDS = { cfGeral: 'geral', cfMusica: 'musica', cfEfeitos: 'efeitos', cfSens: 'sens', cfBotoes: 'botoes' };
+const TOG_IDS = { cfTremor: 'tremor', cfFps: 'fps', cfInvY: 'invY', cfVib: 'vibrar' };
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsOk = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+function drawSettings() {
+  for (const [id, k] of Object.entries(RANGE_IDS)) { $(id).value = cfg[k]; $(id + 'V').textContent = cfg[k] + '%'; }
+  for (const [id, k] of Object.entries(TOG_IDS)) $(id).setAttribute('aria-pressed', String(!!cfg[k]));
+  $('cfFull').setAttribute('aria-pressed', String(!!fsEl()));
+  $('cfFullRow').hidden = !fsOk;
+  $('cfVibRow').hidden = !navigator.vibrate;
+  drawQuality();
+}
+function applySettings() {
+  audio.setVolumes({ master: cfg.geral / 100, music: cfg.musica / 100, sfx: cfg.efeitos / 100 });
+  input.lookMul = cfg.sens / 100; input.invY = cfg.invY;
+  $('touch').style.setProperty('--k', String(cfg.botoes / 100));
+  setFpsMeter(cfg.fps || params.has('fps'));
+}
+for (const [id, k] of Object.entries(RANGE_IDS)) {
+  $(id).addEventListener('input', () => {
+    cfg[k] = Number($(id).value); $(id + 'V').textContent = cfg[k] + '%';
+    applySettings(); saveSettings(cfg);
+    if (k === 'efeitos' || k === 'geral') audio.click(); // ouve o volume novo
+  });
+}
+for (const [id, k] of Object.entries(TOG_IDS)) {
+  $(id).addEventListener('click', () => {
+    cfg[k] = !cfg[k]; $(id).setAttribute('aria-pressed', String(cfg[k]));
+    applySettings(); saveSettings(cfg); audio.click();
+    if (k === 'vibrar' && cfg.vibrar) buzz(30);
+  });
+}
+// qualidade: AUTO e os perfis (ver js/quality.js)
+for (const c of CHOICES) {
+  const b = document.createElement('button');
+  b.dataset.q = c; b.textContent = c === 'auto' ? 'AUTO' : PROFILES[c].label;
+  b.addEventListener('click', () => { audio.click(); Q.set(c); });
+  $('cfQual').appendChild(b);
+}
+// tela cheia; no celular também trava a tela deitada (quando o navegador deixa)
+$('cfFull').addEventListener('click', async () => {
+  audio.click();
+  try {
+    if (fsEl()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else {
+      const de = document.documentElement;
+      await (de.requestFullscreen || de.webkitRequestFullscreen).call(de, { navigationUI: 'hide' });
+      if (isTouch && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch { toast('Tela cheia indisponível neste navegador', 2); }
+});
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => $('cfFull').setAttribute('aria-pressed', String(!!fsEl())));
+$('cfReset').addEventListener('click', () => { Object.assign(cfg, DEFAULTS); saveSettings(cfg); applySettings(); Q.set('auto'); drawSettings(); audio.click(); });
+$('cfClose').addEventListener('click', () => closePanel('settings'));
+applySettings();
+
+// CRÉDITOS (as músicas vêm das próprias fases)
+function openCredits() {
+  audio.click();
+  if (!$('credText').childElementCount) {
+    const songs = [MENU_MUSICA, ...LEVELS.map((l) => l.musica)].filter(Boolean);
+    const seenSong = new Set();
+    const li = songs.filter((m) => !seenSong.has(m.id) && seenSong.add(m.id)).map((m) => `<li><b>${esc(m.artista)}</b> — ${esc(m.titulo)}</li>`).join('');
+    $('credText').innerHTML = `
+      <h3>RASTAX</h3><ul><li>Parkour nos telhados com os rastas da Tribo <b>CryptoRastas</b>.</li></ul>
+      <h3>PERSONAGENS</h3><ul><li>Os ${CHARS.length} rastas da coleção CryptoRastas.</li></ul>
+      <h3>TRILHA</h3><ul><li>Playlist <b>CryptoRastas Family</b> (Digitaldubs), tocada pelo Audius:</li>${li}</ul>
+      <h3>TECNOLOGIA</h3><ul><li><b>three.js</b> (gráficos 3D) · <b>Audius</b> (música) · <b>Clerk</b> (login) · <b>Upstash</b> (ranking e salas) · <b>Vercel</b> (site)</li><li>Fontes <b>Bungee</b> e <b>Rubik</b> (Google Fonts)</li></ul>
+      <h3>JAH GUIA</h3><ul><li>Obrigado por jogar. One love!</li></ul>`;
+  }
+  openPanel('credits');
+}
+$('credClose').addEventListener('click', () => closePanel('credits'));
+
+// SAIR: no navegador não dá para fechar a aba à força — confirma e mostra a tela de despedida
+function openQuit() { audio.click(); openPanel('quitPanel', $('quitNo')); } // foco no CANCELAR (Enter sem querer não sai)
+$('quitNo').addEventListener('click', () => closePanel('quitPanel'));
+$('quitYes').addEventListener('click', () => {
+  $('quitPanel').classList.remove('show');
+  if (online.active) { online.leave(); clearRemotes(); }
+  if (state === 'pause') goMenu(); else if (state !== 'title') backToTitle();
+  $('title').classList.remove('show');
+  openPanel('bye');
+  audio.pause(true);
+  // app instalado (tela inicial) ou janela aberta por script: aí o navegador deixa fechar
+  try { window.close(); } catch { /* aba normal: fica a despedida */ }
+});
+$('byeBack').addEventListener('click', () => {
+  $('bye').classList.remove('show'); blurUi();
+  audio.pause(false); audio.click();
+  $('title').classList.add('show');
+});
+
+// CONTINUAR: primeira fase (na ordem) ainda sem recorde, se o jogador já tem algum progresso
+function continueTarget() {
+  if (customSeed || online.active) return -1;
+  if (!LEVELS.some((l) => loadBest(l.rankId))) return -1;
+  for (let i = 0; i < LEVELS.length; i++) if (!isLocked(i) && !loadBest(LEVELS[i].rankId)) return i;
+  return -1;
+}
+function drawContinue() {
+  const i = continueTarget();
+  $('btnContinue').hidden = i < 0 || i === faseIdx;
+  if (i >= 0) $('btnContinue').textContent = `CONTINUAR ▶ ${LEVELS[i].label}`;
+}
 
 // ---------- narrativa (telas com fade; pulam com qualquer tecla, toque ou botão) ----------
 let storyQ = null;
@@ -1036,9 +1275,9 @@ function updateSkyFx(dt) {
     const t = audio.songTime() ?? worldTime;
     const beat = t * lv.musica.bpm / 60;
     const env = Math.exp(-(beat % 1) * 7);
-    if (lv.pulso && !REDUCED_MOTION) mul *= 1 + lv.pulso * 0.35 * env;
+    if (lv.pulso && !calm()) mul *= 1 + lv.pulso * 0.35 * env;
     const bn = Math.floor(beat);
-    if (lv.tremor && !REDUCED_MOTION && playing && bn !== beatN && bn % 2 === 0) cam.shake = Math.max(cam.shake, lv.tremor);
+    if (lv.tremor && !calm() && playing && bn !== beatN && bn % 2 === 0) cam.shake = Math.max(cam.shake, lv.tremor);
     beatN = bn;
   }
   if (!customSeed && lv.apagao && playing) {
@@ -1052,6 +1291,8 @@ function updateSkyFx(dt) {
 let beatN = -1, apagaoT = 0;
 // acessibilidade: com "reduzir movimento" no sistema, sem tremor nem pulso de luz na batida
 const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// …ou com "Tremor e luz na batida" desligado nas configurações (aí também sem tremor de impacto)
+const calm = () => REDUCED_MOTION || !cfg.tremor;
 const faseIndexOf = (n) => Math.max(0, LEVELS.findIndex((l) => l.n === n));
 
 // ---------- modo online ----------

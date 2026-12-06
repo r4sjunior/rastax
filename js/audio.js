@@ -68,19 +68,19 @@ const TRACKS = {
 };
 
 export class GameAudio {
-  constructor() { this.ctx = null; this.muted = false; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; this.ext = null; this.song = null; this.onTrack = () => {}; }
+  constructor() { this.ctx = null; this.muted = false; this.vol = { master: 1, music: 1, sfx: 1 }; this.hoverT = 0; this.combo = 0; this.comboT = 0; this.mode = 'menu'; this.drive = 0; this.tracks = []; this.ext = null; this.song = null; this.onTrack = () => {}; }
 
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
     const c = (this.ctx = new C());
-    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.9;
+    this.master = c.createGain(); this.master.gain.value = this.muted ? 0 : 0.9 * this.vol.master;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
     this.master.connect(comp); comp.connect(c.destination);
-    this.music = c.createGain(); this.music.gain.value = 1; this.music.connect(this.master);
-    this.sfx = c.createGain(); this.sfx.gain.value = 0.75; this.sfx.connect(this.master);
+    this.music = c.createGain(); this.music.gain.value = this.vol.music; this.music.connect(this.master);
+    this.sfx = c.createGain(); this.sfx.gain.value = 0.75 * this.vol.sfx; this.sfx.connect(this.master);
 
     // delay dub com filtro no feedback
     this.delay = c.createDelay(2); this.delay.delayTime.value = 0.5;
@@ -162,7 +162,16 @@ export class GameAudio {
     this.startTrack(mode, this.ctx.currentTime + 0.06, true);
   }
 
-  setMuted(m) { this.muted = m; if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05); }
+  setMuted(m) { this.muted = m; if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.9 * this.vol.master, this.ctx.currentTime, 0.05); }
+  // volumes das configurações (0–1): geral, música e efeitos. Valem já e também antes do áudio abrir.
+  setVolumes(v) {
+    Object.assign(this.vol, v);
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : 0.9 * this.vol.master, t, 0.05);
+    this.music.gain.setTargetAtTime(this.vol.music, t, 0.05);
+    this.sfx.gain.setTargetAtTime(0.75 * this.vol.sfx, t, 0.05);
+  }
   pause(p) { if (!this.ctx) return; if (p) this.ctx.suspend(); else this.ctx.resume(); if (this.ext) this.ext.pause(p); }
   intensity(v) { this.drive = v; }
 
@@ -655,6 +664,9 @@ export class GameAudio {
   fall() { this.tone('sine', 700, 70, 0.9, 0.22, 0.3); }
   finish() { this.siren(1.8, 0.16); [0, 3, 7, 12, 15, 19].forEach((n, i) => this.tone('triangle', mtof(69 + n), mtof(69 + n) * 1.001, 0.4, 0.17, 0.4, i * 0.11)); }
   click() { this.tone('square', 900, 600, 0.05, 0.06); }
+  // menus: passar o mouse num botão (bem baixinho, no máximo ~12 por segundo) e fechar/voltar
+  hover() { if (!this.ctx) return; const t = this.ctx.currentTime; if (t - this.hoverT < 0.08) return; this.hoverT = t; this.tone('sine', 1400, 1250, 0.03, 0.025); }
+  back() { this.tone('square', 600, 380, 0.06, 0.05); }
   count(n) {
     if (n > 0) this.tone('square', 660, 660, 0.14, 0.12);
     else { this.tone('square', 1320, 1320, 0.45, 0.14, 0.3); this.siren(0.6, 0.1); }

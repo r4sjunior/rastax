@@ -62,8 +62,56 @@ Medições feitas no próprio jogo (Playwright + Chromium com GPU, servidor loca
 12. Física e memória estão folgadas. O custo está na GPU (sombra + bloom). O Auto do celular começa no MÉDIO e desce para o
     LEVE sozinho se pesar; o LEVE agora tem as cores certas.
 
+## Segunda rodada (05/12/2026)
+
+### Bug corrigido
+13. **Fases 7–20 abriam com a tela "undefined"** na primeira vez (o desafio não tem texto de abertura e o jogo mostrava
+    a palavra `undefined`). Reproduzido na versão publicada; agora a fase sem abertura começa direto.
+
+### Desempenho (medido: PC, Chromium com GPU, perfil ALTO, 1280×720, sem limite de 60 FPS)
+14. Brilhos das letras: 6 sprites por letra viraram 1 objeto de pontos (mesmo tamanho na tela). Hélices dos drones:
+    4 malhas viraram 1 (disco liso girando no próprio eixo não muda nada na tela).
+| | Fase 1 | Fase 6 | Fase 12 | Fase 20 | Bônus |
+|---|---|---|---|---|---|
+| Draw calls antes → depois | 175 → 117 | 224 → 159 | 233 → 174 | 343 → 250 | 173 → 116 |
+    - Tempo de quadro na mesma hora, antes/depois alternados (2 rodadas): fase 1 igual (~5 ms, dentro da variação);
+      fase 20 ~6,3 → ~5,8 ms (~+10% FPS). No PC a GPU é o limite (preenchimento), então o ganho aparece mais no celular,
+      onde cada draw call custa CPU — isso é estimativa, não medido em aparelho.
+    - Carregamento até a corrida: ~2,3 s nos dois (sem mudança). 48 trocas de fase seguidas: geometrias (79),
+      texturas (38) e shaders (30) constantes → sem vazamento.
+
+### Fases novas (22 e 23) — feitas para o deslize
+15. Obstáculo novo **vão baixo**: faixa listrada com 1,15 m de vão — em pé bate, deslizando passa; pular não passa
+    (a borda fica a 4,2 m: com 3,4 m o rasta agarrava a borda no pulo e passava por cima — achado no teste). Linha neon
+    no chão marca onde deslizar e uma semente embaixo premia quem passa rente. Combinação **rasteira**: desliza, passa a
+    mureta, desliza de novo. Na dificuldade alta o vão vem em dobro (um deslize na hora passa os dois).
+16. Fase 22 "Rasteira" (★★★) apresenta o vão sozinho e depois combina com escalada, trampolim e toldo; fase 23
+    "Por Baixo da Babilônia" (★★★★★) junta vãos duplos, laser, drone, telhas e plataformas móveis. Roteiro escrito à mão.
+    As fases 1–21 não mudaram (nem o ranking delas): ids novos 222–223 no ranking e no online. Música: sorteada da
+    playlist da Tribo (dá para fixar uma faixa em `js/levels/musicas.js`).
+
+### Menus e navegação
+17. **Configurações** (salvas no navegador): volume geral, música e efeitos; qualidade (Auto/Baixo/Leve/Médio/Alto/Ultra);
+    tela cheia (no celular tenta travar deitado); tremor e luz na batida; mostrar FPS; sensibilidade e inversão da câmera;
+    no celular, tamanho dos botões de toque (80–140%) e vibração. Botão PADRÃO.
+18. **Pausa** completa: CONTINUAR, REINICIAR FASE, CONFIGURAÇÕES, MENU PRINCIPAL (encerra a corrida e limpa HUD, linhas de
+    velocidade e avisos) e SAIR (confirma; no navegador mostra a despedida em vez de fechar a aba à força). No online,
+    "VOLTAR À SALA" e sem reiniciar.
+19. Tela inicial: **CONTINUAR ▶ FASE N** (primeira fase sem recorde) e **CRÉDITOS** (músicas tiradas das próprias fases).
+20. Navegação sem mouse: setas/direcional mudam o foco, ←/→ ajustam os controles deslizantes, A confirma, B/ESC volta.
+    Som ao passar o mouse e ao fechar. Painéis escondidos saem do Tab.
+21. **Game over**: não existe derrota no RASTAX (cair volta ao checkpoint e conta queda). Uma tela de derrota pediria vidas
+    ou tempo-limite, o que mudaria a identidade do jogo — fica de fora de propósito.
+
+### Testes feitos nesta rodada
+- Menus (28 verificações, todas OK): abrir/fechar com clique e ESC, volumes salvos e aplicados, qualidade, teclado nos
+  controles, pausa congela o rasta, reiniciar volta ao início, menu principal encerra a corrida e nada segue rodando,
+  sair/cancelar/despedida/voltar, ESC na configuração pausada volta à pausa, continuar abre a fase certa.
+- Vão baixo: deslizando passa, em pé e pulando bloqueia, um deslize passa o vão duplo.
+- Celular deitado 844×390 (simulado): opções do celular aparecem, botões a 140% sem sobreposição, pausa cabe na tela.
+- Não testado aqui: corrida online com as mudanças (precisa do servidor publicado) e aparelho real (iPhone/Android).
+
 ## Próximas melhorias (prioridade)
-1. Obstáculo baixo (passar deslizando) nas fases — só em fases novas ou com RNG separado, para não mudar o traçado
-   (e o ranking) das fases que já existem.
+1. Testar online (sala com 2 pessoas) depois de publicar: pausa "VOLTAR À SALA" e fases 22–23 escolhidas pelo dono.
 2. Bios reais dos 8 rastas (texto do dono do projeto).
 3. Teste real em iPhone (Safari) e Android de entrada: toque, notch, aquecimento.

@@ -12,13 +12,17 @@ export class Input {
     this.touchSlidePressed = false;
     this.locked = false;
     this.sens = 0.0024;
+    this.lookMul = 1;   // sensibilidade da câmera (configurações): mouse, toque e analógico
+    this.invY = false;  // inverter o eixo vertical da câmera
     this.padPrev = [];
+    this.navPrev = [];
     this.lastLookTime = 0;
     this.enabled = false;
 
     addEventListener('keydown', (e) => {
       // não interferir quando o jogador digita em campos (ex.: login do Clerk)
-      if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+      // (o controle deslizante das configurações é navegado pelo jogo: setas e ESC)
+      if (e.target.closest?.('input:not([type=range]), textarea, select, [contenteditable]')) return;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
@@ -29,7 +33,7 @@ export class Input {
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });
     addEventListener('mousemove', (e) => {
       if (!this.enabled) return;
-      if (this.locked || this.dragging) { this.look.x += e.movementX * this.sens; this.look.y += e.movementY * this.sens; this.lastLookTime = performance.now(); }
+      if (this.locked || this.dragging) { this.look.x += e.movementX * this.sens * this.lookMul; this.look.y += e.movementY * this.sens * this.lookMul * (this.invY ? -1 : 1); this.lastLookTime = performance.now(); }
     });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.enabled) return;
@@ -50,10 +54,10 @@ export class Input {
     const bSlide = document.getElementById('btnSlide');
     if (!stick) return;
     let stickId = null, ox = 0, oy = 0, lookId = null, lx = 0, ly = 0;
-    const RAD = 56;
+    let RAD = 56; // acompanha o tamanho dos botões (configurações): 43% da largura do joystick
     stick.addEventListener('touchstart', (e) => {
       const t = e.changedTouches[0]; stickId = t.identifier;
-      const r = stick.getBoundingClientRect(); ox = r.left + r.width / 2; oy = r.top + r.height / 2;
+      const r = stick.getBoundingClientRect(); ox = r.left + r.width / 2; oy = r.top + r.height / 2; RAD = r.width * 0.43;
       this.touchMove.active = true; move(t); e.preventDefault();
     }, { passive: false });
     const move = (t) => {
@@ -67,7 +71,7 @@ export class Input {
       for (const t of e.changedTouches) {
         if (t.identifier === stickId) move(t);
         else if (t.identifier === lookId) {
-          this.look.x += (t.clientX - lx) * 0.006; this.look.y += (t.clientY - ly) * 0.005;
+          this.look.x += (t.clientX - lx) * 0.006 * this.lookMul; this.look.y += (t.clientY - ly) * 0.005 * this.lookMul * (this.invY ? -1 : 1);
           lx = t.clientX; ly = t.clientY; this.lastLookTime = performance.now();
         }
       }
@@ -108,6 +112,10 @@ export class Input {
     let mute = this.pressed.has('KeyM');
     // deslizar: C (Ctrl não — Ctrl+W com o W segurado fecharia a aba)
     let slidePressed = this.pressed.has('KeyC');
+    // navegação nos menus (setas ou direcional/analógico do controle; A confirma, B volta)
+    const nav = { dx: 0, dy: 0, a: false, b: false };
+    if (this.pressed.has('ArrowUp')) nav.dy = -1; else if (this.pressed.has('ArrowDown')) nav.dy = 1;
+    if (this.pressed.has('ArrowLeft')) nav.dx = -1; else if (this.pressed.has('ArrowRight')) nav.dx = 1;
 
     if (this.touchMove.active) {
       x = this.touchMove.x; y = this.touchMove.y;
@@ -125,7 +133,7 @@ export class Input {
       const ax = dz(gp.axes[0] || 0), ay = dz(gp.axes[1] || 0);
       if (ax || ay) { x = ax; y = -ay; }
       const lx = dz(gp.axes[2] || 0), ly = dz(gp.axes[3] || 0);
-      if (lx || ly) { this.look.x += lx * 0.045 * lookK; this.look.y += ly * 0.035 * lookK; this.lastLookTime = performance.now(); }
+      if (lx || ly) { this.look.x += lx * 0.045 * lookK * this.lookMul; this.look.y += ly * 0.035 * lookK * this.lookMul * (this.invY ? -1 : 1); this.lastLookTime = performance.now(); }
       const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
       const prev = this.padPrev[gp.index] || [];
       const edge = (i) => b(i) && !prev[i];
@@ -135,6 +143,16 @@ export class Input {
       if (edge(9)) pause = true;
       if (edge(3)) respawn = true;
       if (edge(1)) slidePressed = true; // B / bolinha
+      if (edge(12)) nav.dy = -1; else if (edge(13)) nav.dy = 1;
+      if (edge(14)) nav.dx = -1; else if (edge(15)) nav.dx = 1;
+      // analógico: conta só quando cruza a metade (um passo por empurrão)
+      const q = [Math.abs(ax) > 0.5 ? Math.sign(ax) : 0, Math.abs(ay) > 0.5 ? Math.sign(ay) : 0];
+      const np = this.navPrev[gp.index] || [0, 0];
+      if (q[1] && q[1] !== np[1]) nav.dy = q[1];
+      if (q[0] && q[0] !== np[0]) nav.dx = q[0];
+      this.navPrev[gp.index] = q;
+      if (edge(0)) nav.a = true;
+      if (edge(1)) nav.b = true;
       this.padPrev[gp.index] = gp.buttons.map((bt) => bt.pressed);
     }
 
@@ -143,7 +161,7 @@ export class Input {
     this.pressed.clear();
     this.touchJumpPressed = false;
     this.touchSlidePressed = false;
-    return { x, y, jump, jumpPressed, slidePressed, sprint, pause, respawn, mute };
+    return { x, y, jump, jumpPressed, slidePressed, sprint, pause, respawn, mute, nav };
   }
 
   consumeLook() {
