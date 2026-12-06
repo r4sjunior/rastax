@@ -1,0 +1,2 @@
+DejaVu Sans — fonte livre (licença Bitstream Vera + domínio público para as alterações DejaVu).
+https://dejavu-fonts.github.io/License.html — usada no RASTAX para os símbolos da interface (★ ♪ ▲ ▼ ◀ ▶ ✔ ✕ ↻).

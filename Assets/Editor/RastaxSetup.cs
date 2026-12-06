@@ -57,5 +57,42 @@ namespace Rastax.EditorTools
             var rep = BuildPipeline.BuildPlayer(opts);
             Debug.Log("RASTAX build: " + rep.summary.result + " · " + rep.summary.totalSize / (1024 * 1024) + " MB");
         }
+
+        const string VercelJson = @"{
+  ""headers"": [
+    { ""source"": ""/Build/(.*\\.unityweb)"", ""headers"": [{ ""key"": ""Content-Encoding"", ""value"": ""br"" }, { ""key"": ""Cache-Control"", ""value"": ""public, max-age=3600"" }] },
+    { ""source"": ""/Build/(.*\\.wasm\\.unityweb)"", ""headers"": [{ ""key"": ""Content-Type"", ""value"": ""application/wasm"" }] },
+    { ""source"": ""/Build/(.*\\.js\\.unityweb)"", ""headers"": [{ ""key"": ""Content-Type"", ""value"": ""application/javascript"" }] },
+    { ""source"": ""/Build/(.*\\.data\\.unityweb)"", ""headers"": [{ ""key"": ""Content-Type"", ""value"": ""application/octet-stream"" }] }
+  ]
+}";
+
+        // build para navegador (PC e celular): RASTAX → Gerar jogo (WebGL) → Build/WebGL (publicado na Vercel)
+        [MenuItem("RASTAX/Gerar jogo (WebGL)")]
+        public static void BuildWebGL()
+        {
+            Run();
+            PlayerSettings.WebGL.template = "PROJECT:Rastax";
+            // Brotli com descompressão de reserva: abre em qualquer servidor, mesmo sem o cabeçalho Content-Encoding
+            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
+            PlayerSettings.WebGL.decompressionFallback = true;
+            PlayerSettings.WebGL.dataCaching = true;
+            PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+            PlayerSettings.WebGL.nameFilesAsHashes = false;
+            PlayerSettings.WebGL.showDiagnostics = false;
+            PlayerSettings.SetManagedStrippingLevel(UnityEditor.Build.NamedBuildTarget.WebGL, ManagedStrippingLevel.Minimal);
+            PlayerSettings.runInBackground = false;
+            var opts = new BuildPlayerOptions { scenes = new[] { ScenePath }, locationPathName = "Build/WebGL", target = BuildTarget.WebGL };
+            var rep = BuildPipeline.BuildPlayer(opts);
+            Debug.Log("RASTAX build: " + rep.summary.result + " · " + rep.summary.totalSize / (1024 * 1024) + " MB");
+            if (rep.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded) return;
+            // pronto para "vercel deploy Build/WebGL --prod": cabeçalhos (Brotli nativo no navegador) + vínculo do projeto
+            System.IO.File.WriteAllText("Build/WebGL/vercel.json", VercelJson);
+            if (System.IO.File.Exists(".vercel/project.json"))
+            {
+                System.IO.Directory.CreateDirectory("Build/WebGL/.vercel");
+                System.IO.File.Copy(".vercel/project.json", "Build/WebGL/.vercel/project.json", true);
+            }
+        }
     }
 }

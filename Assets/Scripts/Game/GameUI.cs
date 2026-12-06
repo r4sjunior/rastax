@@ -90,6 +90,11 @@ namespace Rastax
             if (storyIdx >= storyLines.Count) { var d = storyDone; storyLines = null; storyDone = null; d?.Invoke(); }
         }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        const bool Web = true;
+#else
+        const bool Web = false;
+#endif
         void OpenSub(Sub s) { sub = s; focus = s == Sub.Quit ? 1 : 0; creditsScroll = 0; snd.Play("click"); }
         void CloseSub() { sub = Sub.None; focus = 0; snd.Play("back"); }
 
@@ -115,7 +120,7 @@ namespace Rastax
             {
                 if (sub != Sub.None) CloseSub();
                 else if (state == State.Pause) SetPause(false);
-                else if (state == State.Title) OpenSub(Sub.Quit); // no título o ESC abre o "Sair do jogo?"
+                else if (state == State.Title && !Web) OpenSub(Sub.Quit); // no título o ESC abre o "Sair do jogo?"
                 return;
             }
             bool panel = sub != Sub.None || state == State.Pause || state == State.Finish;
@@ -141,7 +146,9 @@ namespace Rastax
 
         // ======================================================================
         // desenho
-        float u => Screen.height / 1080f;
+        // altura virtual da interface: 1080 no PC; no celular 720 (tudo fica ~1,5× maior, legível na tela pequena)
+        float VH => GameInput.TouchMode ? 720f : 1080f;
+        float u => Screen.height / VH;
         float VW => Screen.width / u;
         Rect R(float x, float y, float w, float h) => new Rect(x * u, y * u, w * u, h * u);
         readonly Dictionary<string, GUIStyle> stl = new Dictionary<string, GUIStyle>();
@@ -165,6 +172,8 @@ namespace Rastax
         // símbolos (★ ♪ ▲ ▶ ✔) — a Bungee não tem: Segoe UI Symbol do Windows
         GUIStyle Sym(float size, Color color, TextAnchor anchor = TextAnchor.MiddleCenter)
         {
+            // fonte embutida (o navegador não tem as fontes do Windows); a do sistema fica de reserva
+            if (!symFont) symFont = Resources.Load<Font>("Fonts/DejaVuSans");
             if (!symFont) symFont = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI Symbol", "Segoe UI", "Arial Unicode MS", "Arial" }, 32);
             string key = $"sym|{size}|{color}|{anchor}|{Screen.height}";
             if (stl.TryGetValue(key, out var s)) return s;
@@ -435,7 +444,7 @@ namespace Rastax
                 switch (state)
                 {
                     case State.Title: case State.Intro: DrawTitle(); break;
-                    case State.Play: DrawHUD(); break;
+                    case State.Play: DrawHUD(); DrawTouch(); break;
                     case State.Pause: DrawHUD(); if (sub == Sub.None) DrawPause(); break;
                     case State.Finish: DrawFinish(); break;
                 }
@@ -448,6 +457,14 @@ namespace Rastax
             if (fade > 0.001f) Box(new Rect(0, 0, W, H), A(Hex("#12060f"), fade));
             if (storyLines != null) DrawStory();
             DrawNowPlaying();
+            // celular em pé: o jogo é deitado (igual à web)
+            if (GameInput.TouchMode && Screen.height > Screen.width)
+            {
+                Box(new Rect(0, 0, W, H), Hex("#12060f"));
+                Text(0, VH / 2 - 120, VW, 80, "↻", Sym(64, GOLD));
+                Text(20, VH / 2 - 30, VW - 40, 60, "GIRE O CELULAR", S(true, 34, PAPER));
+                Text(20, VH / 2 + 30, VW - 40, 60, "O RASTAX se joga com a tela deitada", S(false, 20, A(PAPER, 0.8f), TextAnchor.MiddleCenter, false, true));
+            }
             if (cfg.fps)
             {
                 string f = $"{Mathf.RoundToInt(fpsShown)} FPS · {(fpsShown > 0 ? 1000f / fpsShown : 0):0.0} ms · {QUAL_LABEL[Array.IndexOf(QUAL, cfg.qual)]}";
@@ -464,8 +481,8 @@ namespace Rastax
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), loadTex, ScaleMode.StretchToFill);
             BuildLogo();
             float lh = 124 * 0.9f;
-            DrawLogo(0, 1080 / 2f - 90, VW, lh);
-            float bw = Mathf.Min(320, VW * 0.7f), bx = (VW - bw) / 2, by = 1080 / 2f + 40;
+            DrawLogo(0, VH / 2f - 90, VW, lh);
+            float bw = Mathf.Min(320, VW * 0.7f), bx = (VW - bw) / 2, by = VH / 2f + 40;
             Box(bx, by, bw, 8, A(Color.white, 0.12f), 6);
             float k = charLoading ? 0.6f + 0.3f * Mathf.PingPong(Time.unscaledTime, 1) : 0.95f;
             Box(bx, by, bw * k, 8, GOLD, 6);
@@ -496,7 +513,11 @@ namespace Rastax
             BuildLogo();
             float w = Mathf.Min(520, VW - 32), x = Mathf.Max(16, 0.07f * VW);
             if (VW < 640) x = (VW - w) / 2;
-            float y = Mathf.Max(16, (1080 - titleH) / 2);
+            float y = Mathf.Max(16, (VH - titleH) / 2);
+            // menu mais alto que a tela (celular deitado): desenha a coluna reduzida a partir do topo
+            var mTitle = GUI.matrix;
+            float tk = Mathf.Min(1, (VH - 24) / titleH);
+            if (tk < 1) { y = 12; GUIUtility.ScaleAroundPivot(Vector2.one * tk, new Vector2(x * u, 12 * u)); }
             float y0 = y;
             var lv = Lv;
             bool locked = Locked(faseIdx);
@@ -636,7 +657,8 @@ namespace Rastax
                 foreach (var it in row) { if (Btn(rx + 6, y + 6, it.s.x, it.s.y, it.t, BK.GhostSmall)) it.a(); rx += it.s.x + 12 + 8; }
                 y += row[0].s.y + 12;
             }
-            // .controls.desk
+            // .controls.desk (no celular não aparece: lá os controles estão na tela, igual à web)
+            if (!GameInput.TouchMode) {
             y += 26;
             string[][] ctl = {
                 new[] { "W A S D", " mover · ", "↑↓", " fase" }, new[] { "MOUSE", " câmera" },
@@ -658,13 +680,15 @@ namespace Rastax
             y += 14;
             Text(x, y, w, 15, "Controle (PS/Xbox) também funciona", S(false, 12, A(PAPER, 0.6f)));
             y += 15;
+            }
             titleH = y - y0;
+            GUI.matrix = mTitle;
             DrawToastTitle();
         }
         static string Ellipsis(string s, GUIStyle st, float maxW)
         {
-            if (st.CalcSize(new GUIContent(s)).x / (Screen.height / 1080f) <= maxW) return s;
-            while (s.Length > 4 && st.CalcSize(new GUIContent(s + "…")).x / (Screen.height / 1080f) > maxW) s = s.Substring(0, s.Length - 1);
+            if (st.CalcSize(new GUIContent(s)).x / (Screen.height / (GameInput.TouchMode ? 720f : 1080f)) <= maxW) return s;
+            while (s.Length > 4 && st.CalcSize(new GUIContent(s + "…")).x / (Screen.height / (GameInput.TouchMode ? 720f : 1080f)) > maxW) s = s.Substring(0, s.Length - 1);
             return s.TrimEnd() + "…";
         }
         // kbd: Bungee 11, fundo claro, borda, raio 6
@@ -754,6 +778,29 @@ namespace Rastax
                 DrawWord((VW - w) / 2, 21, w, fs, phaseSet, pending, true, 0, null);
             }
         }
+        // controles de toque (iguais aos da web): joystick, PULO, CORRER, DESLIZA
+        void DrawTouch()
+        {
+            if (!GameInput.TouchMode || autopilot) return;
+            var st = input.Stick;
+            Vector2 c = input.stickActive ? input.stickOrigin : st.c;
+            Box(c.x - st.r, c.y - st.r, st.r * 2, st.r * 2, Rgba(255, 255, 255, 0.08f), st.r);
+            Ring(R(c.x - st.r, c.y - st.r, st.r * 2, st.r * 2), Rgba(255, 255, 255, 0.2f), 3, st.r);
+            float kr = 50; var k = c + input.knob;
+            Box(k.x - kr, k.y - kr, kr * 2, kr * 2, Rgba(255, 246, 230, 0.75f), kr);
+            void Round(GameInput.Circ b, Color bg, string label, float size, Color fg)
+            {
+                Box(b.c.x - b.r, b.c.y - b.r + 8, b.r * 2, b.r * 2, Rgba(0, 0, 0, 0.25f), b.r);
+                Box(b.c.x - b.r, b.c.y - b.r, b.r * 2, b.r * 2, bg, b.r);
+                Text(b.c.x - b.r, b.c.y - b.r, b.r * 2, b.r * 2, label, S(true, size, fg));
+            }
+            var ink = Hex("#1a0a14");
+            Round(input.JumpB, input.jumpHeldT ? Hex("#e0a810") : GOLD, "PULO", 28, ink);
+            Round(input.RunB, input.sprintToggle ? GREEN : Rgba(255, 255, 255, 0.75f), "CORRER", 19, input.sprintToggle ? Color.white : ink);
+            Round(input.SlideB, input.slideFlash ? GREEN : Rgba(255, 255, 255, 0.75f), "DESLIZA", 17, input.slideFlash ? Color.white : ink);
+            if (Event.current.type == EventType.Repaint) input.slideFlash = false;
+        }
+
         bool CircleBtn(float x, float y, float size, string glyph, bool display)
         {
             var r = R(x, y, size, size);
@@ -773,7 +820,7 @@ namespace Rastax
             float maxW = VW * 0.9f - 48;
             float tw = Mathf.Min(maxW, TextW(StripColors(html), st) + 2);
             float th = TextH(html, st, tw);
-            float w = tw + 48, h = th + 24, x = (VW - w) / 2, y = 1080 * 0.18f + (1 - a) * -10;
+            float w = tw + 48, h = th + 24, x = (VW - w) / 2, y = VH * 0.18f + (1 - a) * -10;
             var c = GUI.color; GUI.color = A(Color.white, a);
             Box(x, y, w, h, Rgba(20, 8, 18, 0.7f), 14);
             Border(R(x, y, w, h), toastCp ? GREEN : GOLD, new Vector4(5, 0, 0, 0), 14);
@@ -791,7 +838,7 @@ namespace Rastax
             float op, sc, rot = 0, ty = 0;
             if (p < 0.18f) { float k = p / 0.18f; k = 1 - (1 - k) * (1 - k); op = k; sc = Mathf.Lerp(2.2f, 1, k); rot = Mathf.Lerp(-8, 0, k); }
             else if (p < 0.75f) { op = 1; sc = 1; }
-            else { float k = (p - 0.75f) / 0.25f; op = 1 - k; sc = Mathf.Lerp(1, 0.7f, k); ty = -0.3f * 1080 * k; }
+            else { float k = (p - 0.75f) / 0.25f; op = 1 - k; sc = Mathf.Lerp(1, 0.7f, k); ty = -0.3f * VH * k; }
             var tex = BigLetterTex(bigLetter);
             float w = tex.width * sc, h = tex.height * sc;
             var center = new Vector2(Screen.width / 2f, Screen.height / 2f + ty * u);
@@ -811,7 +858,7 @@ namespace Rastax
             string t = nowPlaying.titulo, ar = (nowPlaying.artista != "" ? nowPlaying.artista + " · " : "") + "Audius";
             float noteW = TextW("♪ ", Sym(12, GOLD));
             float w = Mathf.Min(520, 14 + noteW + TextW(t, tSt) + 6 + TextW(ar, aSt) + 14), h = 26;
-            float x = VW - 16 - w, y = 1080 - 12 - h + (1 - a / 0.92f) * 8;
+            float x = VW - 16 - w, y = VH - 12 - h + (1 - a / 0.92f) * 8;
             var c = GUI.color; GUI.color = A(Color.white, a);
             Box(x, y, w, h, Rgba(20, 8, 18, 0.6f), 20);
             Text(x + 14, y, noteW, h, "♪", Sym(12, GOLD, TextAnchor.MiddleLeft));
@@ -832,7 +879,7 @@ namespace Rastax
             float th = TextH(line, st, maxW);
             float labelH = storyLabel != null ? 14 + 14 : 0;
             float total = labelH + th + 28 + 18 + 15;
-            float y = (1080 - total) / 2 + (1 - k) * 10;
+            float y = (VH - total) / 2 + (1 - k) * 10;
             if (storyLabel != null)
             {
                 var ls = S(true, 14, A(GOLD, k));
@@ -882,13 +929,14 @@ namespace Rastax
         void DrawPause()
         {
             Overlay(Rgba(14, 6, 12, 0.35f));
-            string[] items = { "CONTINUAR", "REINICIAR FASE", "CONFIGURAÇÕES", "MENU PRINCIPAL", "SAIR" };
+            // no navegador não existe "sair do jogo": o botão some
+            string[] items = Web ? new[] { "CONTINUAR", "REINICIAR FASE", "CONFIGURAÇÕES", "MENU PRINCIPAL" } : new[] { "CONTINUAR", "REINICIAR FASE", "CONFIGURAÇÕES", "MENU PRINCIPAL", "SAIR" };
             BK[] kinds = { BK.Normal, BK.Ghost, BK.Ghost, BK.Ghost, BK.GhostSmall };
             float colW = Mathf.Max(300, items.Select((t, i) => BtnSize(t, kinds[i]).x).Max());
             float h = 30 + 50 + 14 + 16 + 6;
             foreach (var (t, i) in items.Select((t, i) => (t, i))) h += BtnSize(t, kinds[i]).y + 10 + 2;
             h += 30 - 2;
-            float w = colW + 76, x = (VW - w) / 2, y = (1080 - h) / 2;
+            float w = colW + 76, x = (VW - w) / 2, y = (VH - h) / 2;
             PanelBg(x, y, w, h, 0.92f);
             float cy = y + 30;
             H2(x, cy, w, "PAUSADO"); cy += 50 + 14 - 6;
@@ -923,7 +971,7 @@ namespace Rastax
             bool oneRow = hasNext && bAgain.x + bNext.x + 24 <= cw;
             float btnH = (hasNext && !oneRow ? bAgain.y + 12 + bNext.y + 12 : bAgain.y + 12) + bMenu.y + 12;
             float h = 30 + 26 + 50 + 14 - 6 + 16 + 6 + (storyH > 0 ? storyH + 8 : 0) + (letters.Count > 0 ? 54 + 10 : 0) + 6 + 110 + 14 + 62 + 8 + 14 + 18 + 6 + btnH + 30;
-            float w = cw + 76, x = (VW - w) / 2, y = Mathf.Max(16, (1080 - h) / 2);
+            float w = cw + 76, x = (VW - w) / 2, y = Mathf.Max(16, (VH - h) / 2);
             PanelBg(x, y, w, h);
             float cx = x + 38, cy = y + 30;
             Stripe(x + w / 2, cy); cy += 26;
@@ -993,12 +1041,20 @@ namespace Rastax
         }
 
         // ---------- CONFIGURAÇÕES ----------
+        // painel mais alto que a tela (celular deitado): desenha reduzido, a partir do topo
         void DrawSettings()
         {
             Overlay(Rgba(14, 6, 12, 0.55f));
+            var m0 = GUI.matrix;
+            float k = Mathf.Min(1, (VH - 24) / settingsH);
+            if (k < 1) GUIUtility.ScaleAroundPivot(Vector2.one * k, new Vector2(Screen.width / 2f, 12 * u));
+            try { DrawSettingsPanel(k < 1); } finally { GUI.matrix = m0; }
+        }
+        void DrawSettingsPanel(bool scaled)
+        {
             float cw = Mathf.Min(560, VW - 32) - 60;
             float h = settingsH; // medido no quadro anterior
-            float w = cw + 60, x = (VW - w) / 2, y = Mathf.Max(16, (1080 - h) / 2);
+            float w = cw + 60, x = (VW - w) / 2, y = scaled ? 12 : Mathf.Max(16, (VH - h) / 2);
             PanelBg(x, y, w, h);
             float cx = x + 30, cy = y + 24;
             Stripe(x + w / 2, cy); cy += 26;
@@ -1128,11 +1184,11 @@ namespace Rastax
             var li = S(false, 14, A(PAPER, 0.9f), TextAnchor.UpperLeft, false, true);
             float contentH = 0;
             foreach (var (hh, items) in sections) { contentH += 14 + 16 + 4; foreach (var t in items) contentH += TextH(t, li, cw) + 4; }
-            float maxH = 1080 - 32;
+            float maxH = VH - 32;
             float fixedH = 30 + 26 + 50 + 14 + 12 + BtnSize("VOLTAR", BK.Normal).y + 12 + 30;
             float viewH = Mathf.Min(contentH, maxH - fixedH);
             float h = fixedH + viewH;
-            float w = cw + 76, x = (VW - w) / 2, y = (1080 - h) / 2;
+            float w = cw + 76, x = (VW - w) / 2, y = (VH - h) / 2;
             PanelBg(x, y, w, h);
             float cx = x + 38, cy = y + 30;
             Stripe(x + w / 2, cy); cy += 26;
@@ -1173,7 +1229,7 @@ namespace Rastax
             float cw = Mathf.Max(380 - 76, b1.x + b2.x + 24);
             float ph = TextH(msg, p, cw);
             float h = 30 + 50 + 14 + 14 + ph + 14 + b1.y + 12 + 30;
-            float w = cw + 76, x = (VW - w) / 2, y = (1080 - h) / 2;
+            float w = cw + 76, x = (VW - w) / 2, y = (VH - h) / 2;
             PanelBg(x, y, w, h);
             float cy = y + 30;
             H2(x, cy, w, "SAIR?"); cy += 50 + 14;

@@ -209,6 +209,8 @@ namespace Rastax
 
         void StartGame()
         {
+            // celular no navegador: tela cheia ao começar (o navegador só deixa a partir de um toque)
+            if (GameInput.TouchMode && !Application.isEditor) Screen.fullScreen = true;
             if (Locked(faseIdx)) { Toast($"<b>{LockText(Lv)}</b>", 2.8f); snd.Play("back"); return; }
             if (storyLines != null) return;
             snd.Play("click");
@@ -230,7 +232,7 @@ namespace Rastax
             state = State.Play;
             player.emote = null;
             snd.SetMusic("run", Musicas.Da(Lv)?.id);
-            Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+            LockCursor();
             dicaAt = 3.4f;
             Toast(level.letters.Any(L => !phaseSet.Contains(L.idx)) ? "Chegue ao <b>PORTAL</b> · pegue as letras <b>CRYPTORASTAS</b>" : "Chegue ao <b>PORTAL</b> no fim dos telhados", 3.2f);
         }
@@ -239,7 +241,7 @@ namespace Rastax
         void SetPause(bool p)
         {
             if (p && state == State.Play) { state = State.Pause; pauseFrame = Time.frameCount; focus = 0; sub = Sub.None; Cursor.lockState = CursorLockMode.None; Cursor.visible = true; snd.Play("click"); }
-            else if (!p && state == State.Pause) { sub = Sub.None; state = State.Play; Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; snd.Play("click"); }
+            else if (!p && state == State.Pause) { sub = Sub.None; state = State.Play; LockCursor(); snd.Play("click"); }
         }
 
         void BackToTitle()
@@ -320,7 +322,10 @@ namespace Rastax
         {
             float dt = Mathf.Min(Time.deltaTime, 1f / 20);
             worldTime += dt;
-            if (GameInput.Clicked() && state == State.Play && Cursor.lockState != CursorLockMode.Locked) { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; }
+            if (GameInput.Clicked() && state == State.Play && Cursor.lockState != CursorLockMode.Locked) LockCursor();
+            input.uiU = u; input.uiVW = VW; input.uiVH = VH;
+            input.touchPlaying = state == State.Play && storyLines == null && !autopilot;
+            input.UpdateTouch();
 
             switch (state)
             {
@@ -355,6 +360,12 @@ namespace Rastax
 
         void ToggleMute() { snd.muted = !snd.muted; PlayerPrefs.SetInt(P + "rastax.mute", snd.muted ? 1 : 0); }
 
+        // no celular não existe cursor para prender (e o pointer lock do navegador atrapalharia o toque)
+        void LockCursor()
+        {
+            if (GameInput.TouchMode) return;
+            Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false;
+        }
         bool HasNext() { int nx = faseIdx + 1; return nx < Levels.All.Count && !Locked(nx); }
         // ---------- corrida ----------
         void Play(float dt)

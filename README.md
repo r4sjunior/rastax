@@ -8,9 +8,17 @@ A versão web antiga (Three.js) está guardada na tag `web-v1` e na branch `web-
 2. Abra a cena `Assets/Scenes/Main.unity` e aperte **Play** (o jogo se monta sozinho nessa cena).
 3. Menu **RASTAX → Configurar projeto** refaz a cena/Build Settings; **RASTAX → Gerar jogo (Windows)** gera `Build/Windows/RASTAX.exe`.
 
+## Navegador e celular (https://rastax.vercel.app)
+- Menu **RASTAX → Gerar jogo (WebGL)** gera `Build/WebGL` (página própria em `Assets/WebGLTemplates/Rastax`,
+  Brotli, `vercel.json` com os cabeçalhos e o vínculo do projeto). Publicar: `vercel deploy Build/WebGL --prod`.
+- O `vercel.json` da raiz desliga o deploy automático pelo git: o código Unity no `main` não é um site,
+  e um push publicaria uma página vazia.
+- No celular: joystick à esquerda, arrastar à direita gira a câmera, botões PULO / CORRER (liga-desliga) / DESLIZA,
+  interface 1,5× maior, tela cheia ao jogar e aviso para deitar o celular. `?toque=1` no endereço força esse modo no PC.
+
 ## Controles
 WASD mover · mouse câmera (clique para prender o cursor) · Espaço pular · Shift correr · C ou Ctrl deslizar (correndo) ·
-R volta ao checkpoint · M som · Esc pausa (no título, Esc abre "Sair do jogo?").
+R volta ao checkpoint · M som · Esc pausa (no título, Esc abre "Sair do jogo?"; no navegador não há "Sair").
 Controle PS/Xbox: analógicos, A/✕ pula, RB/R1/L3 corre, B/◯ desliza, Y/△ checkpoint, Start pausa.
 No título: ↑/↓ escolhe a fase, ←/→ escolhe o rasta, Enter joga.
 

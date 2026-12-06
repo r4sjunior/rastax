@@ -111,6 +111,25 @@ namespace Rastax
             wanted = f.id;
             if (!loaded.TryGetValue(f.id, out var clip))
             {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                // navegador: sem disco; o próprio navegador guarda em cache. O Audius libera CORS (allow-origin *).
+                using (var r = UnityWebRequestMultimedia.GetAudioClip($"{API}/tracks/{f.id}/stream?app_name={APP}", AudioType.MPEG))
+                {
+                    r.timeout = 90;
+                    yield return r.SendWebRequest();
+                    clip = r.result == UnityWebRequest.Result.Success ? DownloadHandlerAudioClip.GetContent(r) : null;
+                    if (clip == null) Debug.LogWarning($"[música] {f.titulo}: {r.error}");
+                }
+                // no WebGL o navegador decodifica o MP3 depois: espera ficar pronto antes de medir a duração
+                if (clip != null)
+                {
+                    if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+                    float t0 = Time.realtimeSinceStartup;
+                    while ((clip.loadState == AudioDataLoadState.Loading || clip.loadState == AudioDataLoadState.Unloaded) && Time.realtimeSinceStartup - t0 < 30) yield return null;
+                    if (clip.loadState == AudioDataLoadState.Failed) { Debug.LogWarning($"[música] {f.titulo}: não decodificou"); clip = null; }
+                }
+                if (clip == null || clip.length < 5) { Debug.LogWarning($"[música] {f.titulo}: clipe vazio ({(clip ? clip.length : 0)} s)"); TrackError(); yield break; }
+#else
                 Directory.CreateDirectory(CacheDir);
                 string file = Path.Combine(CacheDir, f.id + ".mp3");
                 if (!File.Exists(file) || new FileInfo(file).Length < 20000)
@@ -132,6 +151,7 @@ namespace Rastax
                     clip = r.result == UnityWebRequest.Result.Success ? DownloadHandlerAudioClip.GetContent(r) : null;
                 }
                 if (clip == null || clip.length < 5) { Debug.LogWarning("[música] não abriu " + f.titulo); try { File.Delete(file); } catch { } TrackError(); yield break; }
+#endif
                 clip.name = f.titulo;
                 loaded[f.id] = clip;
             }
