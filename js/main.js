@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { BloomLite, FinalPass } from './post.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures, makeMurals } from './textures.js';
 import { createSky, setSkyTheme } from './sky.js';
@@ -39,6 +38,9 @@ else addEventListener('touchstart', () => document.body.classList.add('touch'), 
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shot') });
 renderer.setSize(innerWidth, innerHeight);
+// ler o log de cada shader compilado obriga o navegador a esperar a GPU terminar de compilar (trava a
+// troca de fase); só vale a pena para depurar (?debug)
+renderer.debug.checkShaderErrors = params.has('debug');
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap; // o perfil de qualidade troca (js/quality.js)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -81,12 +83,14 @@ function compileScene(async = false) {
   try { return async ? renderer.compileAsync(scene, camera) : renderer.compile(scene, camera); } finally { renderer.setRenderTarget(prev); }
 }
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.5, 0.55, 0.92);
+// bloom leve + passada final única (bloom, tone mapping, sRGB e FXAA) — ver js/post.js
+const bloom = new BloomLite(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.5, 0.55, 0.92);
 composer.addPass(bloom);
-composer.addPass(new OutputPass());
+const finalPass = new FinalPass(bloom);
+composer.addPass(finalPass);
 
 // perfis de qualidade (resolução, sombra, bloom, MSAA, partículas) — ver js/quality.js
-const Q = new Quality({ renderer, composer, bloom, sun, scene, isTouch, onChange: (q) => drawQuality(q) });
+const Q = new Quality({ renderer, composer, bloom, finalPass, sun, scene, isTouch, onChange: (q) => drawQuality(q) });
 function drawQuality(q = Q) {
   const seg = document.getElementById('cfQual');
   if (!seg) return;

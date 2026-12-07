@@ -17,6 +17,7 @@ export function createSky(radius, sunDir) {
       void main(){
         vDir = position;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position.z = gl_Position.w; // sempre no fundo (profundidade 1): desenhado por último, só pinta onde nada cobriu
       }`,
     fragmentShader: /* glsl */`
       uniform vec3 sunDir; uniform float time; uniform float disc; varying vec3 vDir;
@@ -57,7 +58,9 @@ export function createSky(radius, sunDir) {
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 24), mat);
-  mesh.renderOrder = -10;
+  // desenhado depois dos objetos opacos: o teste de profundidade descarta os pixels já cobertos por
+  // prédios e telhados, então as nuvens procedurais (o shader mais caro da cena) só rodam onde o céu aparece
+  mesh.renderOrder = 1000;
   mesh.frustumCulled = false;
   return mesh;
 }

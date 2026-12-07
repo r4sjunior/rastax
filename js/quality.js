@@ -6,12 +6,15 @@ import * as THREE from 'three';
 // half-float), sombra PCF simples atualizada a cada 2 quadros. No celular o bloom + pós + sombra
 // suave custavam ~35% da GPU e ~35% da CPU de cada quadro.
 // soft = sombra PCFSoft (mais amostras); shadowEvery = atualiza o mapa de sombra a cada N quadros
+// fxaa = antisserrilhado na passada final (~1 ms em 1080p numa GPU integrada); msaa = 4× no render
+// target half-float, que numa GPU integrada custava ~14 ms em 1080p — por isso só no ULTRA.
+// bloomDiv = resolução do bloom (2 = metade da tela, 4 = um quarto; o brilho é borrado, a diferença quase não aparece)
 export const PROFILES = {
-  baixo: { label: 'BAIXO', maxPR: 1, shadows: false, shadowSize: 512, soft: false, shadowEvery: 1, bloom: false, post: false, msaa: 0, particles: 0.35 },
-  leve: { label: 'LEVE', maxPR: 1.1, shadows: true, shadowSize: 1024, soft: false, shadowEvery: 2, bloom: false, post: false, msaa: 0, particles: 0.5 },
-  medio: { label: 'MÉDIO', maxPR: 1.25, shadows: true, shadowSize: 1024, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 0, particles: 0.6 },
-  alto: { label: 'ALTO', maxPR: 1.5, shadows: true, shadowSize: 2048, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 4, particles: 1 },
-  ultra: { label: 'ULTRA', maxPR: 2, shadows: true, shadowSize: 4096, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 4, particles: 1 },
+  baixo: { label: 'BAIXO', maxPR: 1, shadows: false, shadowSize: 512, soft: false, shadowEvery: 1, bloom: false, post: false, msaa: 0, fxaa: false, bloomDiv: 4, particles: 0.35 },
+  leve: { label: 'LEVE', maxPR: 1.1, shadows: true, shadowSize: 1024, soft: false, shadowEvery: 2, bloom: false, post: false, msaa: 0, fxaa: false, bloomDiv: 4, particles: 0.5 },
+  medio: { label: 'MÉDIO', maxPR: 1.25, shadows: true, shadowSize: 1024, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 0, fxaa: true, bloomDiv: 4, particles: 0.6 },
+  alto: { label: 'ALTO', maxPR: 1.5, shadows: true, shadowSize: 2048, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 0, fxaa: true, bloomDiv: 4, particles: 1 },
+  ultra: { label: 'ULTRA', maxPR: 2, shadows: true, shadowSize: 4096, soft: true, shadowEvery: 1, bloom: true, post: true, msaa: 4, fxaa: false, bloomDiv: 2, particles: 1 },
 };
 const ORDER = ['baixo', 'leve', 'medio', 'alto', 'ultra'];
 export const CHOICES = ['auto', ...ORDER];
@@ -19,7 +22,7 @@ const KEY = 'rastax.qualidade';
 const MIN_SCALE = 0.6;
 
 export class Quality {
-  // ctx: { renderer, composer, rt, bloom, sun, scene, isTouch, onChange }
+  // ctx: { renderer, composer, rt, bloom, finalPass, sun, scene, isTouch, onChange }
   constructor(ctx) {
     Object.assign(this, ctx);
     let saved = null;
@@ -71,10 +74,12 @@ export class Quality {
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
     this.bloom.enabled = p.bloom;
+    this.bloom.setDiv(p.bloomDiv);
+    this.finalPass.fxaa = p.fxaa;
     if (!prev || prev.msaa !== p.msaa) {
       for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) { t.samples = p.msaa; t.dispose(); }
     }
-    this.applied = p;
+    this.applied = { ...p }; // cópia: comparar com o próprio objeto nunca acharia diferença
     this.resize();
     for (const f of this.extra) f(p.particles);
     if (this.onChange) this.onChange(this);
