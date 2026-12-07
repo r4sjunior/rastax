@@ -170,6 +170,13 @@ export const THEMES = {
     sunDir: [-0.4, 0.4, -0.8], sun: 0xd0c0ff, sunInt: 1.7, hemiSky: 0x6a58b0, hemiGround: 0x1c1430, hemiInt: 0.9, rim: 0xff90d0,
     fog: 0x241a40, fogNear: 50, fogFar: 300, exposure: 1.2, env: 0.3, window: 0xffc0f0, windowInt: 1.6, mountTop: '#24183e', mountBot: '#0a0616',
   },
+  // BLOCKCHAIN: noite verde-esmeralda de terminal, com brilho dourado no horizonte
+  blockchain: {
+    name: 'Blockchain',
+    sky: { zen: [0.01, 0.02, 0.05], mid: [0.03, 0.09, 0.13], hor: [0.10, 0.50, 0.34], low: [0.02, 0.05, 0.06], glow: [1.0, 0.80, 0.25], cloudA: [0.026, 0.074, 0.102], cloudB: [0.55, 0.65, 0.295], disc: 0.6 },
+    sunDir: [-0.3, 0.45, 0.85], sun: 0xd8ffe4, sunInt: 2.8, hemiSky: 0x6ad8c0, hemiGround: 0x203040, hemiInt: 1.25, rim: 0xffc840,
+    fog: 0x0a2a24, fogNear: 60, fogFar: 360, exposure: 1.2, env: 0.4, window: 0x40ff90, windowInt: 2.2, mountTop: '#0e2a24', mountBot: '#030a08',
+  },
   // bônus: céu dourado com ilhas entre nuvens
   dourado: {
     name: 'Alto Dourado',

@@ -8,7 +8,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { makeTextures, makeMurals } from './textures.js';
 import { createSky, setSkyTheme } from './sky.js';
 import { buildLevel, BASE } from './level.js';
-import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX, MENU_MUSICA } from './levels.js';
+import { LEVELS, THEMES, stars, mixTheme, BONUS_INDEX, BLOCKCHAIN_INDEX, MENU_MUSICA } from './levels.js';
 import { STORY, WORD } from './story.js';
 import { CHARACTERS } from './characters.js';
 import { Weather } from './weather.js';
@@ -154,6 +154,16 @@ function loadPhaseLetters(r) {
 function savePhaseLetters(r, set) { try { localStorage.setItem(phaseLettersKey(r), JSON.stringify([...set].sort((a, b) => a - b))); } catch { /* ok */ } }
 const loadPts = (r) => { try { return Math.max(0, Number(localStorage.getItem(ptsKey(r))) || 0); } catch { return 0; } };
 let phaseSet = new Set(); // letras já salvas da fase atual
+// BLOCKCHAIN (mapa secreto): abre quando todas as fases têm CRYPTORASTAS inteiro (letras só gravam ao concluir)
+function chainCount() {
+  let done = 0, total = 0;
+  for (const l of LEVELS) if (l.principal) { total++; if (loadPhaseLetters(l.rankId).size >= WORD.length) done++; }
+  return { done, total };
+}
+const blockchainUnlocked = () => { const c = chainCount(); return c.total > 0 && c.done >= c.total; };
+// fase trancada (bônus sem as 12 letras / BLOCKCHAIN sem todas as fases completas)
+const lockedIdx = (i) => (i === BONUS_INDEX && !bonusUnlocked()) || (i === BLOCKCHAIN_INDEX && !blockchainUnlocked());
+const lockText = (i) => { if (i !== BLOCKCHAIN_INDEX) return STORY.bonusTrancada; const c = chainCount(); return `${STORY.blockchainTrancada} · ${c.done}/${c.total}`; };
 const runPoints = () => (seedsGot + pending.size) * (pending.size === WORD.length ? MULT_NOME : 1);
 const drawPts = () => { $('ptsCount').textContent = runPoints().toLocaleString('pt-BR'); };
 let seen = {};
@@ -167,7 +177,7 @@ let faseIdx = 0;
   let f = Number(params.get('fase'));
   if (!f) { try { f = Number(localStorage.getItem('rastax.fase')); } catch { f = 0; } }
   const i = LEVELS.findIndex((l) => l.n === f);
-  if (i >= 0 && (i !== BONUS_INDEX || bonusUnlocked())) faseIdx = i;
+  if (i >= 0 && !lockedIdx(i)) faseIdx = i;
 }
 // recorde local por fase (chaves novas; as das fases antigas ficam guardadas)
 const bestKey = (rankId) => `rastax.best.r${rankId}`;
@@ -213,7 +223,7 @@ function loadFase(i) {
   level = buildLevel(scene, T, customSeed ? { seed: customSeed, theme: th } : {
     murals,
     seed: lv.seed, seq: lv.seq, diff: lv.diff, theme: th, palette: lv.paleta, metal: lv.metal, rise: lv.subida, float: lv.flutuante,
-    gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: phaseSet,
+    gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: phaseSet, chain: lv.blockchain, aniso: ANISO,
   });
   if (oldLevel) { compileScene(); oldLevel.dispose(); }
   level.par = lv.tempoAlvo || Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
@@ -240,8 +250,8 @@ function selectFase(i) {
   if (state !== 'title' && state !== 'finish') return;
   if (online.active && !online.isHost) return;
   i = (i + LEVELS.length) % LEVELS.length;
-  // no online o dono só escolhe a bônus se já liberou
-  if (online.active && i === BONUS_INDEX && !bonusUnlocked()) i = i > faseIdx ? 0 : i - 1;
+  // no online o dono só escolhe a bônus e o BLOCKCHAIN se já liberou
+  if (online.active) { const d = i > faseIdx || (faseIdx === LEVELS.length - 1 && i === 0) ? 1 : -1; for (let k = 0; k < LEVELS.length && lockedIdx(i); k++) i = (i + d + LEVELS.length) % LEVELS.length; }
   faseIdx = i;
   drawFasePicker(true);
   clearTimeout(faseTimer);
@@ -253,7 +263,7 @@ function selectFase(i) {
   }, 220);
   audio.click();
 }
-const isLocked = (i = faseIdx) => i === BONUS_INDEX && !bonusUnlocked() && !(online.active && !online.isHost);
+const isLocked = (i = faseIdx) => lockedIdx(i) && !(online.active && !online.isHost);
 function drawFasePicker(pending = false) {
   const lv = LEVELS[faseIdx];
   const locked = isLocked();
@@ -265,11 +275,11 @@ function drawFasePicker(pending = false) {
   const ps = loadPhaseLetters(lv.rankId), bp = loadPts(lv.rankId);
   const got = lv.letras.filter((k) => ps.has(k)).length;
   const lettersTxt = lv.letras.length ? ` · letras ${got}/${lv.letras.length}${bp ? ` · ${bp.toLocaleString('pt-BR')} pts` : ''}` : '';
-  $('faseBest').textContent = locked ? STORY.bonusTrancada : (b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name) + lettersTxt;
+  $('faseBest').textContent = locked ? lockText(faseIdx) : (b ? `Recorde ${fmt(b.time)} · rank ${b.rank}` : THEMES[lv.theme].name) + lettersTxt;
   $('fasePick').classList.toggle('lockedbonus', locked);
   $('btnPlay').disabled = locked;
   $('fasePick').classList.toggle('done', lv.letras.length > 0 && got === lv.letras.length);
-  $('tagLine').textContent = (lv.story ? 'A HISTÓRIA' : lv.bonus ? 'FASE BÔNUS' : 'DESAFIO') + ' · ' + (lv.dica || THEMES[lv.theme].name).toUpperCase();
+  $('tagLine').textContent = (lv.blockchain ? 'MAPA SECRETO' : lv.story ? 'A HISTÓRIA' : lv.bonus ? 'FASE BÔNUS' : 'DESAFIO') + ' · ' + (lv.dica || THEMES[lv.theme].name).toUpperCase();
   $('fasePick').classList.toggle('busy', pending);
   $('fasePick').classList.toggle('locked', online.active && !online.isHost);
   $('bestLine').textContent = '';
@@ -526,7 +536,7 @@ function startGame() {
   if (online.active) return; // na sala quem inicia é o dono, para todos
   if (storyQ) return;
   const lv = LEVELS[faseIdx];
-  if (isLocked()) { toast(`🔒 <b>${STORY.bonusTrancada}</b>`, 2.4); return; }
+  if (isLocked()) { toast(`🔒 <b>${lockText(faseIdx)}</b>`, 2.4); return; }
   audio.init();
   audio.setMusic(lv.trilha, lv.musica && lv.musica.id);
   // fala de abertura da fase: automática só na primeira vez
@@ -648,6 +658,7 @@ function finishRun() {
   $('fFase').textContent = `${lv.label} · ${lv.name}`;
   // letras: só contam agora, ao terminar a fase (e nunca no online)
   const before = letterSet.size;
+  const chainWas = blockchainUnlocked();
   const run = new Set(pending), pts = wasOnline ? 0 : runPoints();
   if (!wasOnline) {
     for (const k of pending) { letterSet.add(k); phaseSet.add(k); }
@@ -663,7 +674,8 @@ function finishRun() {
   $('fStory').textContent = (lv.fim || '') + (wasOnline ? '' : `${lv.fim ? ' · ' : ''}${run.size === WORD.length ? 'NOME COMPLETO! ×1.000' : `${run.size}/12 letras`}${ptsRec ? ' · recorde de pontos' : bestPts ? ` · melhor ${bestPts.toLocaleString('pt-BR')}` : ''}`);
   $('fLetters').innerHTML = !wasOnline && lv.letras.length ? lv.letras.map((k) => `<span class="${run.has(k) ? 'got' : phaseSet.has(k) ? 'old' : 'miss'}">${run.has(k) || phaseSet.has(k) ? WORD[k] : '?'}</span>`).join('') : '';
   const next = faseIdx + 1;
-  $('btnNext').hidden = wasOnline || next >= LEVELS.length || (next === BONUS_INDEX && !bonusUnlocked());
+  $('btnNext').hidden = wasOnline || next >= LEVELS.length || lockedIdx(next);
+  const chainNow = !chainWas && blockchainUnlocked();
   sendRun({ time: runTime, seeds: seedsGot, rank, fase: lv.rankId });
   drawWords();
   drawFasePicker();
@@ -671,6 +683,7 @@ function finishRun() {
   const after = [];
   if (!wasOnline && lv.n === 6 && !seen.final6) after.push(() => showStory([STORY.finalFase6], () => { markSeen('final6'); runAfter(); }));
   if (completed) after.push(() => { audio.wordComplete(); setTimeout(() => audio.unlock(), 1300); showStory(STORY.palavraCompleta, runAfter, { word: true }); });
+  if (chainNow) after.push(() => { audio.unlock(); showStory(STORY.blockchainLiberada, runAfter); });
   const runAfter = () => { const f = after.shift(); if (f) f(); };
   if (after.length) setTimeout(runAfter, 1700);
   $('hud').classList.remove('show');

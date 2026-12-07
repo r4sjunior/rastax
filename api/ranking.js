@@ -18,7 +18,7 @@ import { Redis } from '@upstash/redis';
 
 const FASES = 20;      // ids antigos
 const FASES_V2 = 21;   // ids novos: 101–120 (fases) e 121 (bônus Alto Dourado)
-const FASES_V3 = 23;   // ids atuais: 201–220 (fases), 221 (bônus) e 222–223 (fases de deslize)
+const FASES_V3 = 24;   // ids atuais: 201–220 (fases), 221 (bônus), 222–223 (fases de deslize) e 224 (BLOCKCHAIN)
 const sfx = (f) => (f > 1 ? `:f${f}` : '');
 const BOARD = (f) => `rastax:rank:v1${sfx(f)}`;            // ZSET: membro = userId, score = tempo (menor é melhor)
 const USER = (id, f) => `rastax:user:${id}${sfx(f)}`;      // HASH com nome, avatar e detalhes da melhor corrida

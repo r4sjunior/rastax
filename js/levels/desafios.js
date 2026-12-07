@@ -6,7 +6,10 @@ import { mulberry32 } from '../level.js';
 function makeSeq(seed, D, sections, special) {
   const rnd = mulberry32(seed * 7919 + 13);
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
-  const pool = ['roof', 'climb', 'pillars', 'beam', 'mover', 'bounce', 'gapLong', 'mureta', 'stairs', 'zig', ...special];
+  // novos desafios de pulo (cascata, postes, trampolins; piscante a partir da dificuldade 0,35)
+  const pool = ['roof', 'climb', 'pillars', 'beam', 'mover', 'bounce', 'gapLong', 'mureta', 'stairs', 'zig', 'cascata', 'postes', 'trampolins'];
+  if (D >= 0.35) pool.push('piscante');
+  pool.push(...special);
   if (D >= 0.3) pool.push('tower', 'leap', ...special);
   if (D >= 0.5) pool.push('mover2', 'subida', ...special);
   const seq = ['roof', 'roof'];
@@ -46,7 +49,7 @@ const L = (n, nome, bairro, diff, sections, seed, visual = {}) => {
   const b = BAIRROS[bairro];
   return {
     n, id: 'fase' + n, nome, estrelas: 1 + Math.round(diff * 4), ...b, ...visual,
-    obstaculos: makeSeq(seed, diff, sections, visual.especiais || b.especiais), letras: [], sementes: 'auto', tempoAlvo: 0, seed, diff,
+    obstaculos: makeSeq(seed, diff, sections + 2, visual.especiais || b.especiais), // fases maiores: +2 seções letras: [], sementes: 'auto', tempoAlvo: 0, seed, diff,
   };
 };
 

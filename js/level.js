@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RASTA } from './textures.js';
+import { cryptoTextures } from './crypto.js';
 
 export const BASE = -30; // nível da rua
 
@@ -45,6 +46,8 @@ export function buildLevel(scene, T, def = 7) {
   // murais da fase (palavras da música); sem eles, os murais padrão de T. Os da fase são liberados no dispose.
   const MURALS = def.murals || T.murals;
   const R = (a, b) => a + (b - a) * rnd();
+  const CHAIN = !!def.chain; // mapa BLOCKCHAIN: blocos da corrente flutuando, ligados por elos dourados
+  const CT = CHAIN ? cryptoTextures(def.aniso || 4) : null;
   const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
 
   const boxes = [];
@@ -59,6 +62,7 @@ export function buildLevel(scene, T, def = 7) {
   const pads = [];
   const hazards = [];   // drones e lasers: encostar devolve ao checkpoint
   const crumbles = [];  // telhas que desabam
+  const blinkers = [];  // blocos que aparecem e somem (desafio "piscante" / blocos minerados)
   const winds = [];     // ventiladores
   const rings = [];     // anéis de impulso (bônus)
   const ghosts = [];    // plataformas que o relâmpago revela
@@ -80,6 +84,14 @@ export function buildLevel(scene, T, def = 7) {
   // ---------- materiais ----------
   const M = {};
   PAL.forEach((c, i) => {
+    if (CHAIN) {
+      // blocos da corrente: faces com a "criptografia" do bloco (hashes, nonce, dump hex)
+      const ct = CT[i % CT.length];
+      M['facade' + i] = new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#ffffff').lerp(new THREE.Color(c), 0.35), map: ct, emissiveMap: ct, emissive: 0xffffff, emissiveIntensity: 0.85, roughness: 0.4, metalness: 0.4,
+      });
+      return;
+    }
     M['facade' + i] = new THREE.MeshStandardMaterial({
       color: c, map: T.facade.map, emissiveMap: T.facade.emissive, emissive: TH.window ?? 0xffb070, emissiveIntensity: TH.windowInt ?? 1.5,
       roughness: def.metal ? 0.22 : 0.86, metalness: def.metal ? 0.75 : 0,
@@ -103,6 +115,7 @@ export function buildLevel(scene, T, def = 7) {
   M.tank = new THREE.MeshStandardMaterial({ color: '#94502f', roughness: 0.8, metalness: 0.2 });
   M.wood = new THREE.MeshStandardMaterial({ color: '#9a6330', roughness: 0.85 });
   M.cloth = new THREE.MeshStandardMaterial({ map: T.banner, roughness: 0.9, side: THREE.DoubleSide });
+  M.chain = new THREE.MeshStandardMaterial({ color: '#ffcf4a', roughness: 0.25, metalness: 0.9, emissive: new THREE.Color(0.9, 0.6, 0.08) });
   MURALS.forEach((m, i) => {
     M['mural' + i] = new THREE.MeshStandardMaterial({ map: m, roughness: 0.9, emissive: 0xffffff, emissiveMap: m, emissiveIntensity: 0.12 });
   });
@@ -132,12 +145,12 @@ export function buildLevel(scene, T, def = 7) {
   function building(cx, cz, w, d, top, o = {}) {
     // ilha flutuante (bônus): bloco curto com a base de pedra afunilando para baixo
     const float = o.float ?? def.float;
-    const bottom = float ? top - 3 : BASE;
+    const bottom = float ? top - (CHAIN ? Math.max(2.2, Math.min(8, Math.min(w, d) * 0.85)) : 3) : BASE;
     const H = top - bottom;
-    const g = boxGeo(w, H, d, 12);
+    const g = boxGeo(w, H, d, CHAIN ? 6 : 12);
     g.translate(cx, bottom + H / 2, cz);
     add('facade' + ((o.facade ?? Math.floor(rnd() * PAL.length)) % PAL.length), g);
-    if (float) add('rock', new THREE.ConeGeometry(Math.max(w, d) * 0.62, 6, 6).rotateX(Math.PI).rotateY(0.4).translate(cx, bottom - 3, cz));
+    if (float && !CHAIN) add('rock', new THREE.ConeGeometry(Math.max(w, d) * 0.62, 6, 6).rotateX(Math.PI).rotateY(0.4).translate(cx, bottom - 3, cz));
     const r = new THREE.PlaneGeometry(w, d);
     const uv = r.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 4, uv.getY(i) * d / 4);
@@ -155,6 +168,15 @@ export function buildLevel(scene, T, def = 7) {
     add('dark', plainBox(w, 0.06, 0.18, cx, top + 0.03, cz - d / 2 + 0.09));
     add('dark', plainBox(0.18, 0.06, d, cx + w / 2 - 0.09, top + 0.03, cz));
     add('dark', plainBox(0.18, 0.06, d, cx - w / 2 + 0.09, top + 0.03, cz));
+    if (CHAIN) {
+      // bloco da corrente: arestas de neon em volta do cubo inteiro
+      const yb = bottom + 0.05, hh = H - 0.3;
+      for (const [ex, ez] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(nk, plainBox(t, hh, t, cx + ex * (w / 2 + 0.03), bottom + hh / 2 + 0.05, cz + ez * (d / 2 + 0.03)));
+      add(nk, plainBox(w + 0.05, th, t, cx, yb, cz + d / 2 + 0.03));
+      add(nk, plainBox(w + 0.05, th, t, cx, yb, cz - d / 2 - 0.03));
+      add(nk, plainBox(t, th, d + 0.05, cx + w / 2 + 0.03, yb, cz));
+      add(nk, plainBox(t, th, d + 0.05, cx - w / 2 - 0.03, yb, cz));
+    }
     const b = collider(cx - w / 2, bottom, cz - d / 2, cx + w / 2, top, cz + d / 2);
     buildings.push({ cx, cz, w, d, top });
     return b;
@@ -276,6 +298,7 @@ export function buildLevel(scene, T, def = 7) {
       seed(m.x, Math.max(prevTop, top) + 1.5, m.z);
     }
     const s0 = s + gap, s1 = s0 + L;
+    if (CHAIN && gap > 0.6) chainLinks(P(s - 0.2, 0), prevTop - 1.1, P(s0 + 0.2, 0), top - 1.1);
     const c = P(s0 + L / 2, lat);
     const [w, d] = dims(L, W);
     const b = building(c.x, c.z, w, d, top, o);
@@ -445,8 +468,10 @@ export function buildLevel(scene, T, def = 7) {
 
   function bounce() {
     hint('bounce', 'Pise no <b>pad verde</b> para voar', s - 6);
-    const p = P(s - 2.0, 0);
-    const y = top;
+    padAt(P(s - 2.0, 0), top);
+    roof({ gap: R(2.2, 2.7), dy: R(4.3, 5.1), L: R(10, 13) });
+  }
+  function padAt(p, y) {
     const mat = new THREE.MeshStandardMaterial({ color: '#1fbf5f', emissive: new THREE.Color(0.1, 1.4, 0.45), roughness: 0.4 });
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.1, 0.22, 28), mat);
     mesh.position.set(p.x, y + 0.11, p.z);
@@ -458,7 +483,113 @@ export function buildLevel(scene, T, def = 7) {
     const b = collider(p.x - 0.95, y, p.z - 0.95, p.x + 0.95, y + 0.22, p.z + 0.95, 'bounce');
     pads.push({ mesh, ring, box: b, t: 0, sy: 1 });
     for (let i = 0; i < 3; i++) seed(p.x, y + 2.2 + i * 1.4, p.z);
-    roof({ gap: R(2.2, 2.7), dy: R(4.3, 5.1), L: R(10, 13) });
+  }
+
+  // corrente dourada ligando um bloco ao outro (só visual, por baixo do caminho)
+  const linkGeo = new THREE.TorusGeometry(0.3, 0.07, 6, 14);
+  function chainLinks(a, ya, b, yb) {
+    const p0 = new THREE.Vector3(a.x, ya, a.z), p1 = new THREE.Vector3(b.x, yb, b.z);
+    const dv = p1.clone().sub(p0); const len = dv.length(); if (len < 0.3) return; dv.divideScalar(len);
+    // o anel (plano XY) passa a conter a direção da corrente; elos alternados giram 90° em torno dela
+    const qa = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dv);
+    const qb = qa.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+    const n = Math.max(2, Math.round(len / 0.5));
+    const m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
+    for (let i = 0; i <= n; i++) {
+      pos.copy(p0).addScaledVector(dv, (len * i) / n);
+      add('chain', linkGeo.clone().applyMatrix4(m.compose(pos, i % 2 ? qb : qa, one)));
+    }
+  }
+
+  // ---------- novos desafios de pulo ----------
+  // cascata: blocos descendo em degraus largos
+  function cascata() {
+    hint('cascata', 'Cascata: desça pulando de bloco em bloco', s - 3);
+    const n = 4 + Math.round(1.5 * D);
+    const dropH = Math.min(R(1.6, 2.3), Math.max(0.3, (top - 5) / (n + 1)));
+    const sz = 3.0 - 0.5 * D;
+    for (let i = 0; i < n; i++) {
+      const gap = R(2.3, 3.0) + 0.6 * D;
+      const prevTop = top;
+      top = Math.max(4, top - dropH * R(0.8, 1.2));
+      const s0 = s + gap;
+      if (CHAIN) chainLinks(P(s - 0.2, 0), prevTop - 1.1, P(s0 + 0.2, 0), top - 1.1);
+      const c = P(s0 + sz / 2, Math.sin(i * 1.9) * (0.4 + 0.6 * D));
+      building(c.x, c.z, sz, sz, top);
+      seed(c.x, top + 1.2, c.z);
+      pathPts.push(c);
+      s = s0 + sz;
+    }
+    roof({ gap: R(2.4, 3.0), dy: -R(0.8, 1.6) });
+  }
+
+  // postes finos: pulos curtos e precisos, sobe e desce
+  function postes() {
+    hint('postes', 'Postes finos: <b>pulos curtos</b> e precisos', s - 2);
+    const n = 5 + Math.round(2 * D);
+    const sz = 1.3 - 0.25 * D;
+    for (let i = 0; i < n; i++) {
+      const gap = R(1.5, 2.0) + 0.45 * D;
+      top = Math.max(4, Math.min(TOPMAX, top + (i % 2 === 0 ? R(0.3, 0.8) : -R(0.3, 0.8))));
+      const s0 = s + gap;
+      const c = P(s0 + sz / 2, Math.sin(i * 1.3) * (0.5 + 0.6 * D));
+      building(c.x, c.z, sz, sz, top, { neon: 'neonY' });
+      seed(c.x, top + 1.2, c.z);
+      pathPts.push(c);
+      s = s0 + sz;
+    }
+    roof({ gap: R(2.0, 2.5), dy: R(-0.3, 0.3) });
+  }
+
+  // trampolins em cadeia: ilhas cada vez mais altas, cada uma com um pad
+  function trampolins() {
+    hint('trampolins', 'Trampolins em cadeia: <b>quique</b> de um no outro', s - 6);
+    padAt(P(s - 2.0, 0), top);
+    for (let i = 0; i < 2; i++) {
+      // ilha comprida: o quique com SHIFT leva o rasta ~8,6 m à frente do pad
+      const gap = R(2.2, 2.6), L = 7.5, W = 4.6;
+      const prevTop = top;
+      top = Math.min(TOPMAX, top + R(3.6, 4.3));
+      if (CHAIN) chainLinks(P(s - 0.2, 0), prevTop - 1.1, P(s + gap + 0.2, 0), top - 1.1);
+      const c = P(s + gap + L / 2, 0);
+      const [bw, bd] = dims(L, W);
+      building(c.x, c.z, bw, bd, top);
+      pathPts.push(c);
+      s = s + gap + L;
+      padAt(P(s - 2.0, 0), top);
+    }
+    roof({ gap: R(2.2, 2.6), dy: R(3.6, 4.3), L: R(10, 12) });
+  }
+
+  // blocos que aparecem e somem em onda (no BLOCKCHAIN: blocos sendo minerados)
+  function piscante() {
+    hint('piscante', CHAIN ? 'Blocos sendo <b>minerados</b>: aparecem e somem — pule no ritmo' : 'Blocos <b>piscantes</b>: pule antes de sumirem', s - 3);
+    const n = 4 + Math.round(2 * D);
+    const sz = 2.9 - 0.5 * D, per = 3.2 - 0.5 * D, duty = 0.64;
+    const cols = [new THREE.Color(0.15, 1, 0.45), new THREE.Color(1, 0.75, 0.15), new THREE.Color(1, 0.25, 0.2)];
+    const edge = ['neonG', 'neonY', 'neonR'];
+    const body = new THREE.BoxGeometry(sz, 1.2, sz), rim = new THREE.BoxGeometry(sz + 0.08, 0.1, sz + 0.08);
+    for (let i = 0; i < n; i++) {
+      const gap = R(1.8, 2.3) + 0.4 * D;
+      top = Math.max(4, Math.min(TOPMAX, top + R(-0.3, 0.6)));
+      const s0 = s + gap;
+      const c = P(s0 + sz / 2, Math.sin(i * 1.7) * 0.7);
+      const col = cols[i % 3];
+      const mat = CHAIN
+        ? new THREE.MeshStandardMaterial({ color: new THREE.Color(1, 1, 1).lerp(col, 0.3), map: CT[i % CT.length], emissiveMap: CT[i % CT.length], emissive: col.clone().multiplyScalar(0.9), roughness: 0.4, metalness: 0.4 })
+        : new THREE.MeshStandardMaterial({ color: new THREE.Color('#20263a').lerp(col, 0.25), emissive: col.clone().multiplyScalar(0.35), roughness: 0.3, metalness: 0.5 });
+      const mesh = new THREE.Mesh(body, mat);
+      mesh.position.set(c.x, top - 0.6, c.z);
+      mesh.castShadow = mesh.receiveShadow = true;
+      for (const yy of [0.55, -0.55]) { const e = new THREE.Mesh(rim, M[edge[i % 3]]); e.position.y = yy; mesh.add(e); }
+      group.add(mesh);
+      const b = collider(c.x - sz / 2, top - 1.2, c.z - sz / 2, c.x + sz / 2, top, c.z + sz / 2);
+      blinkers.push({ mesh, box: b, min: b.min.clone(), max: b.max.clone(), per, ph: i * per * 0.2, duty });
+      seed(c.x, top + 1.2, c.z);
+      pathPts.push(c);
+      s = s0 + sz;
+    }
+    roof({ gap: R(2.0, 2.5), dy: R(-0.3, 0.5) });
   }
 
   function drop() {
@@ -1047,7 +1178,7 @@ export function buildLevel(scene, T, def = 7) {
     CP: checkpoint, finish: finishChunk, tower, stairs, zig, leap, mover2: doubleMover,
     mureta, tanks: tankSteps, varal: pendulum, toldo: awning, drone, antena: antenna, giro: spinner, escuro: () => pillars({ blink: true }),
     liso: slipRoof, calha: gutter, telhas: crumble, raio: lightning, laser, elevador: elevator, vento: fan, outdoor: billboard,
-    subida: longClimb, anel: ringBoost, baixo: lowGate, rasteira, letra: () => letterSpot(false), 'letra!': () => letterSpot(true),
+    subida: longClimb, anel: ringBoost, baixo: lowGate, rasteira, cascata, postes, trampolins, piscante, letra: () => letterSpot(false), 'letra!': () => letterSpot(true),
   };
   const marks = [];
   for (const c of SEQ) {
@@ -1173,6 +1304,43 @@ export function buildLevel(scene, T, def = 7) {
     group.add(im);
   }
 
+  // BLOCKCHAIN: cubos de dados flutuando em volta do percurso (no lugar da cidade)
+  if (CHAIN) {
+    const cubes = [];
+    const pad = 160;
+    for (let i = 0; i < 1400 && cubes.length < 240; i++) {
+      const x = R(minX - pad, maxX + pad), z = R(minZ - pad, maxZ + pad), sz = R(2.5, 11);
+      if (distCourse(x, z) < 14 + sz) continue;
+      cubes.push({ x, y: R(-25, 75), z, sz, k: Math.floor(rnd() * CT.length) % CT.length, e: Math.floor(rnd() * 3) % 3 });
+    }
+    const m4c = new THREE.Matrix4(), q0 = new THREE.Quaternion();
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    for (let k = 0; k < CT.length; k++) {
+      const list = cubes.filter((c) => c.k === k);
+      if (!list.length) continue;
+      const mat = new THREE.MeshStandardMaterial({ map: CT[k], emissiveMap: CT[k], emissive: 0xffffff, emissiveIntensity: 0.7, roughness: 0.4, metalness: 0.4 });
+      const im = new THREE.InstancedMesh(box, mat, list.length);
+      list.forEach((c, i) => im.setMatrixAt(i, m4c.compose(new THREE.Vector3(c.x, c.y, c.z), q0, new THREE.Vector3(c.sz, c.sz, c.sz))));
+      group.add(im);
+    }
+    // arestas de neon dos cubos (verde, amarelo, vermelho)
+    // (montadas aqui: a junção por material do percurso já aconteceu)
+    const edgeKeys = ['neonG', 'neonY', 'neonR'], parts = [[], [], []];
+    for (const c of cubes) {
+      const h = c.sz / 2 + 0.04, t = Math.max(0.08, c.sz * 0.025), L = parts[c.e];
+      for (const [sx, sz2] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        L.push(plainBox(t, c.sz + t, t, c.x + sx * h, c.y, c.z + sz2 * h));
+        L.push(plainBox(c.sz + t, t, t, c.x, c.y + sx * h, c.z + sz2 * h));
+        L.push(plainBox(t, t, c.sz + t, c.x + sx * h, c.y + sz2 * h, c.z));
+      }
+    }
+    parts.forEach((L, i) => {
+      if (!L.length) return;
+      group.add(new THREE.Mesh(mergeGeometries(L, false), M[edgeKeys[i]]));
+      L.forEach((x) => x.dispose());
+    });
+  }
+
   // chão (ruas com luz) — no bônus não há cidade embaixo, só nuvens
   if (!def.float) {
     const g = new THREE.PlaneGeometry(5000, 5000);
@@ -1285,6 +1453,12 @@ export function buildLevel(scene, T, def = 7) {
         cr.mesh.visible = cr.t < 3;
       }
     }
+    for (const bl of blinkers) {
+      const u = ((((t + bl.ph) % bl.per) + bl.per) % bl.per) / bl.per;
+      const on = u < bl.duty;
+      bl.mesh.visible = on && !(u > bl.duty - 0.2 && Math.sin(t * 38) < 0); // pisca antes de sumir: aviso
+      if (on) { bl.box.min.copy(bl.min); bl.box.max.copy(bl.max); } else { bl.box.min.set(FAR, FAR, FAR); bl.box.max.set(FAR, FAR, FAR); }
+    }
     for (const r of rings) { r.mesh.rotation.z += dt * 1.2; r.cd = Math.max(0, r.cd - dt); }
     // relâmpago: revela as plataformas escondidas
     if (def.lightning) {
@@ -1385,6 +1559,8 @@ export function buildLevel(scene, T, def = 7) {
     for (const t of texs) t.dispose();
     orbitGeo.dispose(); orbitMat.dispose(); orbitMatTaken.dispose(); // compartilhados (podem não estar na cena)
     if (def.murals) def.murals.forEach((t) => t.dispose()); // murais desta fase
+    if (CT) CT.forEach((t) => t.dispose());
+    linkGeo.dispose();
   }
 
   const api = {

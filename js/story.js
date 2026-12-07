@@ -30,6 +30,8 @@ export const STORY = {
   // interface
   pular: 'toque ou aperte qualquer tecla',
   bonusTrancada: 'Complete CRYPTORASTAS',
+  blockchainTrancada: 'Complete todas as fases com CRYPTORASTAS inteiro',
+  blockchainLiberada: ['Todas as fases. Todas as letras.', 'O bloco gênese abriu: BLOCKCHAIN liberado.'],
   letraNova: 'Letra do nome recuperada!',
   letraFaltando: 'Termine a fase para a letra contar.',
   pego: 'Babilônia te viu! Volta pro sound system.',
