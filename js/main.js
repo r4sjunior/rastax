@@ -125,7 +125,6 @@ let gameTime = 0, runTime = 0, worldTime = 0;
 let cpIndex = -1, falls = 0, seedsGot = 0;
 let respawnT = 0;
 const cam = { yaw: 0, pitch: 0.26, dist: 5.4, cur: 5.4, target: new THREE.Vector3(), shake: 0, fov: 62 };
-const ray = new THREE.Raycaster();
 let best = null;
 let T = null;
 const online = new Online();
@@ -230,6 +229,7 @@ function loadFase(i) {
     gold: lv.dourado, lightning: lv.relampago, roofColor: lv.telhado, letters: lv.letras, taken: phaseSet, chain: lv.blockchain, aniso: ANISO,
   });
   if (oldLevel) { compileScene(); oldLevel.dispose(); }
+  Q.settle();
   level.par = lv.tempoAlvo || Math.max(45, Math.round(level.length * PAR_PER_M * (1 + 0.3 * lv.diff)));
   level.lettersOff = online.active;
   level.onFlash = () => { flashT = 1; setTimeout(() => { if (state !== 'loading') audio.thunderSfx(); }, 350 + Math.random() * 500); };
@@ -510,7 +510,7 @@ function backToTitle() {
 
 // some com o que é só da corrida (linhas de velocidade, aviso, letra grande) e solta o ritmo da trilha
 function clearRunFx() {
-  $('speed').style.opacity = 0;
+  $('speed').style.opacity = hudLast.speed = '0';
   $('bigLetter').classList.remove('show');
   $('toast').className = ''; toastTimer = 0;
   audio.intensity(0);
@@ -553,6 +553,7 @@ function startGame() {
 }
 function beginPlay() {
   const lv = LEVELS[faseIdx];
+  Q.settle();
   onlineRace = false;
   level.lettersOff = false;
   $('title').classList.remove('show');
@@ -583,7 +584,7 @@ function setPause(p) {
     $('btnRestart').hidden = onlineRace;
     $('btnMenu').textContent = onlineRace ? 'VOLTAR À SALA' : 'MENU PRINCIPAL';
     $('pause').classList.add('show'); audio.pause(true); audio.back();
-    $('speed').style.opacity = 0; // linhas de velocidade voltam sozinhas ao continuar
+    $('speed').style.opacity = hudLast.speed = '0'; // linhas de velocidade voltam sozinhas ao continuar
     if (document.exitPointerLock) document.exitPointerLock();
     // sem foco automático: quem pausou segurando ESPAÇO soltaria a tecla em cima do CONTINUAR
   } else if (!p && state === 'pause') {
@@ -638,7 +639,7 @@ function rankFor(t, frac) {
 
 function finishRun() {
   state = 'finish';
-  $('speed').style.opacity = 0; audio.intensity(0);
+  $('speed').style.opacity = hudLast.speed = '0'; audio.intensity(0);
   player.emote = 'victory';
   audio.finish(); buzz([30, 60, 30, 60, 80]);
   audio.setMusic('menu');
@@ -696,10 +697,35 @@ function finishRun() {
   for (let i = 0; i < 4; i++) setTimeout(() => fx.burst(player.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), new THREE.Color().setHSL(Math.random() * 0.35, 1, 0.6).multiplyScalar(3), 40, 7), i * 250);
 }
 
+// câmera não atravessa prédio: raio contra as caixas de colisão grossas (prédios, telhados, caixas d'água).
+// Antes era um raycast nos triângulos das malhas fundidas da cidade, todo quadro — no celular custava ~5% do quadro.
+function camRayBoxes(o, d, far) {
+  let best = Infinity;
+  for (const b of level.boxes) {
+    const mn = b.min, mx = b.max;
+    if (mx.x - mn.x < 1.6 || mx.z - mn.z < 1.6 || mx.y - mn.y < 0.5) continue; // postes, cordas, bordas finas
+    let t0 = 0, t1 = far, ok = true;
+    for (const ax of ['x', 'y', 'z']) {
+      const od = o[ax], dd = d[ax];
+      if (Math.abs(dd) < 1e-8) { if (od < mn[ax] || od > mx[ax]) { ok = false; break; } continue; }
+      let ta = (mn[ax] - od) / dd, tb = (mx[ax] - od) / dd;
+      if (ta > tb) { const k = ta; ta = tb; tb = k; }
+      if (ta > t0) t0 = ta;
+      if (tb < t1) t1 = tb;
+      if (t0 > t1) { ok = false; break; }
+    }
+    // origem dentro da caixa (t0 = 0) não conta: igual ao raycast antigo, que não via a face de dentro
+    if (ok && t0 > 0 && t0 < best) best = t0;
+  }
+  return best;
+}
+// só mexe no DOM quando o texto muda (escrever todo quadro obrigava o navegador a refazer o layout)
+const hudLast = {};
+function setText(id, v) { v = String(v); if (hudLast[id] !== v) { hudLast[id] = v; $(id).textContent = v; } }
 function updateHUD() {
-  $('timer').textContent = fmt(runTime);
-  $('seedCount').textContent = seedsGot;
-  $('cpCount').textContent = Math.max(0, cpIndex + 1);
+  setText('timer', fmt(runTime));
+  setText('seedCount', seedsGot);
+  setText('cpCount', Math.max(0, cpIndex + 1));
 }
 
 // ---------- câmera ----------
@@ -728,9 +754,8 @@ function updateCamera(dt) {
   const sign = state === 'title' || state === 'finish' ? -1 : 1; // no título a câmera olha o rosto
   off.set(-Math.sin(cam.yaw) * cp * sign, Math.sin(pitch), -Math.cos(cam.yaw) * cp * sign);
   let dist = (state === 'title' ? 3.5 : state === 'finish' ? 6.8 : cam.dist) + clamp(hs - PHYS.RUN, 0, 4) * 0.25;
-  ray.set(cam.target, off); ray.far = dist + 0.4;
-  const hit = ray.intersectObjects(level.solids, false)[0];
-  if (hit) dist = Math.max(0.7, hit.distance - 0.35);
+  const hitD = camRayBoxes(cam.target, off, dist + 0.4);
+  if (hitD < Infinity) dist = Math.max(0.7, hitD - 0.35);
   cam.cur = dist < cam.cur ? dist : damp(cam.cur, dist, 4, dt);
   camera.position.copy(cam.target).addScaledVector(off, cam.cur);
   if (cam.shake > 0 && !cfg.tremor) cam.shake = 0;
@@ -791,7 +816,7 @@ function play(dt) {
 
   gameTime += dt;
   runTime = onlineRace ? Math.max(0, (online.serverNow() - raceStartAt) / 1000) : runTime + dt;
-  level.update(dt, gameTime);
+  level.update(dt, gameTime, camera.position);
   player.ext.copy(level.windAt(player.pos, gameTime));
   // vento da música: rajadas que vão e voltam, girando devagar
   const lvw = LEVELS[faseIdx].vento;
@@ -866,7 +891,7 @@ function play(dt) {
   if (respawnT <= 0 && (player.pos.y < player.lastGroundY - 22 || player.pos.y < BASE + 6)) respawn(true);
 
   audio.intensity(clamp(player.hs / PHYS.SPRINT, 0, 1));
-  $('speed').style.opacity = clamp((player.hs - PHYS.RUN - 0.5) / 2.5, 0, 1) * 0.85;
+  { const so = (Math.round(clamp((player.hs - PHYS.RUN - 0.5) / 2.5, 0, 1) * 0.85 * 20) / 20).toFixed(2); if (hudLast.speed !== so) { hudLast.speed = so; $('speed').style.opacity = so; } }
   updateHUD();
 }
 
@@ -885,11 +910,13 @@ function setFpsMeter(on) {
 let fpsAcc = 0;
 renderer.setAnimationLoop(() => {
   const now = performance.now();
+  // celular travado em 30 FPS (js/quality.js): pula este quadro da tela sem atualizar nada
+  if (Q.cap && now - last < Q.capMs) return;
   const rawDt = (now - last) / 1000;
   const dt = Math.min(rawDt, 1 / 20);
   last = now;
   Q.tick(rawDt);
-  if (fpsEl && (fpsAcc += rawDt) > 0.5) { fpsAcc = 0; fpsEl.textContent = `${Math.round(Q.fps)} FPS · ${(Q.ft * 1000).toFixed(1)} ms · ${Q.label} · res ${Math.round(Q.pixelRatio() * 100)}%`; }
+  if (fpsEl && (fpsAcc += rawDt) > 0.5) { fpsAcc = 0; fpsEl.textContent = `${Math.round(Q.fps)} FPS · ${(Q.ft * 1000).toFixed(1)} ms · ${Q.label}${Q.cap ? ` · trava ${Q.cap}` : ''} · res ${Math.round(Q.pixelRatio() * 100)}%`; }
   if (state === 'loading') return;
   worldTime += dt;
   sky.material.uniforms.time.value = worldTime;
@@ -910,7 +937,7 @@ renderer.setAnimationLoop(() => {
     if (dirY && dirY !== pickDirY && !uiBusyNow()) selectFase(faseIdx - dirY);
     pickDirY = dirY;
     if (state === 'countdown') tickCountdown();
-    level.update(dt, gameTime);
+    level.update(dt, gameTime, camera.position);
     if (state === 'title' || state === 'finish' || state === 'countdown') player.update(dt, { x: 0, y: 0, jump: false, jumpPressed: false, sprint: false }, cam.yaw, level.boxes);
     player.ev.length = 0;
   }

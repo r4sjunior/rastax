@@ -619,10 +619,8 @@ export function buildLevel(scene, T, def = 7) {
     const p = P(along, 0);
     const fp = P(along, info.lat + info.W / 2 - 1.0);
     const idx = checkpoints.length;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.2, 8), M.metal);
-    pole.position.set(fp.x, info.top + 2.1, fp.z);
-    pole.castShadow = true;
-    group.add(pole);
+    // mastro parado: entra na malha única de metal da fase (uma draw call a menos por checkpoint)
+    add('metal', new THREE.CylinderGeometry(0.06, 0.08, 4.2, 8).translate(fp.x, info.top + 2.1, fp.z));
     collider(fp.x - 0.1, info.top, fp.z - 0.1, fp.x + 0.1, info.top + 4.2, fp.z + 0.1);
     soundSystem(info, along);
     const fg = new THREE.PlaneGeometry(1.8, 1.1, 14, 6);
@@ -1378,10 +1376,16 @@ export function buildLevel(scene, T, def = 7) {
   // ---------- atualização por frame ----------
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), tmp = new THREE.Vector3();
   let flagTick = 0;
-  function update(dt, t) {
+  // longe da câmera (> NEAR m) giro e ondulação não aparecem: sementes e bandeiras distantes só são
+  // recalculadas de vez em quando (as fases têm até ~450 sementes; recalcular todas por quadro pesava no celular)
+  const NEAR2 = 70 * 70;
+  let farTick = 0;
+  function update(dt, t, eye) {
     for (const mv of movers) placeMover(mv, t, false);
+    const farTurn = (farTick++ % 8) === 0;
     for (let i = 0; i < seeds.length; i++) {
       const sd = seeds[i];
+      if (eye && !farTurn && !sd.pop && (sd.pos.x - eye.x) ** 2 + (sd.pos.z - eye.z) ** 2 > NEAR2) continue;
       if (sd.taken) {
         if (sd.pop > 0) sd.pop = Math.max(0, sd.pop - dt * 4);
         const k = sd.pop || 0;
@@ -1402,6 +1406,7 @@ export function buildLevel(scene, T, def = 7) {
       cp.raise += (targetY - cp.raise) * Math.min(1, dt * 3);
       cp.flag.position.y = cp.pos.y + cp.raise;
       if ((fi + flagTick) % 2) continue;
+      if (eye && (cp.pos.x - eye.x) ** 2 + (cp.pos.z - eye.z) ** 2 > NEAR2) continue;
       const pa = cp.flag.geometry.attributes.position;
       const amp = cp.active ? 0.16 : 0.07;
       for (let i = 0; i < pa.count; i++) {

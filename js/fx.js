@@ -86,8 +86,11 @@ export class FX {
       p.m.scale.set(s, s, s);
       p.m.material.opacity = 0.55 * (1 - u) * Math.min(1, u * 8);
     }
+    // faíscas: sem nenhuma viva, nada muda e não precisa reenviar os buffers para a GPU
+    let live = false;
     for (let k = 0; k < this.N; k++) {
       if (this.sl[k] <= 0) continue;
+      live = true;
       this.sl[k] -= dt;
       if (this.sl[k] <= 0) { this.sp[k * 3 + 1] = -9999; continue; }
       this.sv[k * 3 + 1] -= 9 * dt;
@@ -95,8 +98,10 @@ export class FX {
       const f = Math.min(1, this.sl[k] * 2);
       for (let j = 0; j < 3; j++) this.sc[k * 3 + j] = this.base[k * 3 + j] * f;
     }
-    this.sparks.geometry.attributes.position.needsUpdate = true;
-    this.sparks.geometry.attributes.color.needsUpdate = true;
+    if (live) {
+      this.sparks.geometry.attributes.position.needsUpdate = true;
+      this.sparks.geometry.attributes.color.needsUpdate = true;
+    }
 
     // pólen segue a câmera em uma caixa que se repete
     const W = 50, Hh = 24;

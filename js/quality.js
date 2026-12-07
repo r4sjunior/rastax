@@ -20,6 +20,9 @@ const ORDER = ['baixo', 'leve', 'medio', 'alto', 'ultra'];
 export const CHOICES = ['auto', ...ORDER];
 const KEY = 'rastax.qualidade';
 const MIN_SCALE = 0.6;
+// Auto no celular, travado em 30 FPS e ainda pesado: desce um degrau por vez. Primeiro sai o
+// pós-processamento (no celular o render target half-float + bloom é o que mais pesa), depois a resolução.
+const TOUCH_LADDER = [['medio', 1], ['leve', 1], ['leve', 0.85], ['baixo', 0.85], ['baixo', 0.7], ['baixo', MIN_SCALE]];
 
 export class Quality {
   // ctx: { renderer, composer, rt, bloom, finalPass, sun, scene, isTouch, onChange }
@@ -28,7 +31,7 @@ export class Quality {
     let saved = null;
     try { saved = localStorage.getItem(KEY); } catch { /* sem storage */ }
     this.choice = CHOICES.includes(saved) ? saved : 'auto';
-    this.autoBase = this.isTouch ? 'medio' : 'alto'; // celular desce para o Leve sozinho se pesar
+    this.autoBase = this.isTouch ? 'medio' : 'alto'; // celular desce sozinho se pesar (TOUCH_LADDER)
     this.autoTier = this.autoBase;   // no Auto pode descer um perfil se ficar pesado
     this.scale = 1;                  // resolução dinâmica (só no Auto)
     this.ft = 1 / 60;                // frame time médio (s)
@@ -36,6 +39,12 @@ export class Quality {
     this.extra = [];                 // quem mais quer saber da densidade de partículas
     this.applied = null;
     this.frame = 0;
+    // celular: se não segura ~50 FPS, trava em 30 (quadros sempre no mesmo ritmo e o aparelho esquenta
+    // menos — esquentar é o que derruba o FPS do celular depois de alguns minutos)
+    this.cap = 0;                    // 0 = sem trava; 30 = desenha no máximo 30 quadros por segundo
+    this.capT = 0; this.capSlow = 0;
+    this.cool = 3;                   // primeiros segundos (carregando, compilando shaders) não contam
+    this.step = 0;                   // degrau da escada do celular (TOUCH_LADDER)
     this.apply(true);
   }
 
@@ -53,7 +62,8 @@ export class Quality {
   set(choice) {
     this.choice = choice;
     try { localStorage.setItem(KEY, choice); } catch { /* ok */ }
-    if (this.auto) { this.autoTier = this.autoBase; this.scale = 1; }
+    if (this.auto) { this.autoTier = this.autoBase; this.scale = 1; this.step = 0; }
+    this.cap = 0; this.capT = 0; this.capSlow = 0; // escolheu outra qualidade: testa de novo se dá para 60
     this.slowT = this.fastT = this.minT = 0; this.cool = 2;
     this.apply();
   }
@@ -96,16 +106,30 @@ export class Quality {
   // antes de desenhar: no perfil com shadowEvery > 1 o mapa de sombra só é refeito a cada N quadros
   // (a matriz da sombra fica junto com o mapa antigo, então a sombra continua no lugar certo)
   beforeRender() {
-    const n = this.p.shadowEvery;
-    if (n > 1 && ++this.frame % n === 0) this.renderer.shadowMap.needsUpdate = true;
+    // travado em 30 FPS a sombra é refeita em todo quadro desenhado (a cada 2 viraria 15 por segundo e
+    // a sombra do rasta andaria aos trancos)
+    const n = this.cap ? 1 : this.p.shadowEvery;
+    if (n <= 1 || ++this.frame % n === 0) this.renderer.shadowMap.needsUpdate = true;
   }
 
   // chamado a cada frame com o dt real (sem o limite do jogo)
+  // trocou de fase ou começou a corrida: os próximos segundos têm engasgos de carga que não dizem
+  // nada sobre o aparelho
+  settle(s = 2) {
+    this.cool = Math.max(this.cool, s);
+    this.capT = this.capSlow = this.slowT = this.fastT = this.minT = 0;
+  }
+
+  // intervalo mínimo entre quadros desenhados (ms); 0 = sem trava. A folga de 4 ms evita pular
+  // um quadro a mais quando o requestAnimationFrame chega um pouco adiantado.
+  get capMs() { return this.cap ? 1000 / this.cap - 4 : 0; }
+
   tick(dt) {
     if (dt <= 0 || dt > 0.5) return;            // aba voltando do segundo plano: ignora
     this.ft += (dt - this.ft) * 0.05;
-    if (!this.auto) return;
     if (this.cool > 0) { this.cool -= dt; return; }
+    if (this.isTouch) return this.tickTouch(dt);
+    if (!this.auto) return;
     const slow = this.ft > 1 / 45, fast = this.ft < 1 / 57;
     this.slowT = slow ? this.slowT + dt : 0;
     this.fastT = fast ? this.fastT + dt : 0;
@@ -126,6 +150,34 @@ export class Quality {
     if (this.minT > (this.isTouch ? 3 : 6)) {
       const i = ORDER.indexOf(this.autoTier);
       if (i > 0) { this.autoTier = ORDER[i - 1]; this.scale = 0.85; this.minT = 0; this.cool = 3; this.apply(); }
+    }
+  }
+
+  // celular: 1) não segura ~50 FPS → trava em 30; 2) travado e abaixo de ~28 (no Auto) → desce um
+  // degrau da escada. Não sobe sozinho de volta, para não ficar oscilando.
+  tickTouch(dt) {
+    if (!this.cap) {
+      // janela de 2 s: trava se mais da metade do tempo foi em quadros lentos (um engasgo isolado,
+      // como compilar shaders ao abrir a fase, não decide nada)
+      this.capT += dt;
+      if (dt > 1 / 50) this.capSlow = (this.capSlow || 0) + dt;
+      if (this.capT >= 2) {
+        const slow = (this.capSlow || 0) / this.capT > 0.5;
+        this.capT = 0; this.capSlow = 0;
+        if (slow) { this.cap = 30; this.slowT = 0; this.cool = 1.5; this.ft = 1 / 30; if (this.onChange) this.onChange(this); }
+      }
+      return;
+    }
+    if (!this.auto) return;
+    const slow = this.ft > 1 / 28;
+    this.slowT = slow ? this.slowT + dt : 0;
+    if (this.slowT > 1.2 && this.step < TOUCH_LADDER.length - 1) {
+      this.step++;
+      const [tier, scale] = TOUCH_LADDER[this.step];
+      this.slowT = 0; this.cool = 2.5; this.ft = 1 / 30;
+      this.scale = scale;
+      if (tier !== this.autoTier) { this.autoTier = tier; this.apply(); } else this.resize();
+      if (this.onChange) this.onChange(this);
     }
   }
 
